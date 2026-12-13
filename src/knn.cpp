@@ -1,4 +1,3 @@
-
 #include "knn.hpp"
 #include "distance.hpp"
 
@@ -9,6 +8,8 @@
 #include <utility>
 
 namespace {
+
+constexpr std::size_t NUM_CLASSES = 10;
 
 using Neighbor = std::pair<double, std::size_t>;
 
@@ -24,10 +25,21 @@ void validateDataset(const Dataset& data) {
     }
 
     for (auto label : data.labels) {
-        if (label > 9) {
+        if (label >= NUM_CLASSES) {
             throw std::invalid_argument("Invalid label");
         }
     }
+}
+
+std::uint8_t majorityVote(const Dataset& training, const std::vector<Neighbor>& heap) {
+    std::array<std::size_t, NUM_CLASSES> votes{};
+
+    for (const auto& neighbor : heap) {
+        ++votes[training.labels[neighbor.second]];
+    }
+
+    // max_element returns the first maximum: ties favor the smallest label.
+    return static_cast<std::uint8_t>(std::max_element(votes.begin(), votes.end()) - votes.begin());
 }
 
 std::uint8_t
@@ -40,6 +52,7 @@ predictOne(const Dataset& training, const float* query, std::size_t k, DistanceF
     // Find the k nearest neighbors
     for (std::size_t i = 0; i < training.size(); ++i) {
 
+        // pair compares distance first, then training index for deterministic ties.
         const Neighbor candidate{distance(query, training.image(i), d), i};
 
         if (heap.size() < k) {
@@ -57,17 +70,8 @@ predictOne(const Dataset& training, const float* query, std::size_t k, DistanceF
         }
     }
 
-    // Majority voting
-    std::array<std::size_t, 10> votes{};
-
-    for (const auto& neighbor : heap) {
-        ++votes[training.labels[neighbor.second]];
-    }
-
-    return static_cast<std::uint8_t>(std::max_element(votes.begin(), votes.end()) - votes.begin());
+    return majorityVote(training, heap);
 }
-
-} // namespace
 
 DistanceFn preparePrediction(const Dataset& training,
                              const Dataset& testing,
@@ -99,6 +103,8 @@ DistanceFn preparePrediction(const Dataset& training,
     default:
         throw std::invalid_argument("Unknown metric");
     }
+}
+
 } // namespace
 
 std::vector<std::uint8_t> predictSequential(const Dataset& training,
@@ -128,6 +134,7 @@ std::vector<std::uint8_t> predictParallel(const Dataset& training,
 
     std::vector<std::uint8_t> predictions(count);
 
+    // Capture exceptions inside the OpenMP region and rethrow after the join.
     std::exception_ptr failure;
 
 #pragma omp parallel for default(none)                                                             \
