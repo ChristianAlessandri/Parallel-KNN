@@ -32,9 +32,6 @@ struct Dataset {
 };
 
 // Loads images and labels from the MNIST dataset files
-Dataset loadMNIST(
-    const std::string& imagesPath,
-    const std::string& labelsPath
-);
+Dataset loadMNIST(const std::string& imagesPath, const std::string& labelsPath);
 
 #endif
