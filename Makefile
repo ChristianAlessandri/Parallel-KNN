@@ -44,3 +44,31 @@ rebuild:
 	$(MAKE) all
 
 .PHONY: all run clean rebuild
+
+# Dataset module
+INCLUDE_DIR = include
+SRC_DIR = src
+
+DATASET_TEST = $(BUILD_DIR)/test_dataset
+
+$(DATASET_TEST): $(TEST_DIR)/test_dataset.cpp \
+                $(SRC_DIR)/dataset.cpp \
+                $(INCLUDE_DIR)/dataset.hpp \
+                Makefile | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) -I$(INCLUDE_DIR) \
+		$(TEST_DIR)/test_dataset.cpp \
+		$(SRC_DIR)/dataset.cpp \
+		-o $(DATASET_TEST)
+
+# Download MNIST
+download:
+	bash scripts/download_mnist.sh
+
+# Compile dataset test
+test-dataset: $(DATASET_TEST)
+
+# Execute dataset test
+run-dataset: $(DATASET_TEST)
+	./$(DATASET_TEST)
+
+.PHONY: download test-dataset run-dataset
