@@ -1,4 +1,3 @@
-
 # Compiler
 CXX = g++
 
@@ -158,3 +157,85 @@ all: $(KNN_TARGET)
 test: run-knn-tests
 
 .PHONY: sequential run-sequential test-knn run-knn-tests
+
+
+# OpenMP classifier
+PARALLEL_TARGET = $(BUILD_DIR)/knn_parallel
+
+# OpenMP runtime configuration
+SCHEDULE ?= static
+PLACES ?= cores
+PROC_BIND ?= spread
+
+OMP_ENV = OMP_NUM_THREADS=$(THREADS) \
+          OMP_SCHEDULE="$(SCHEDULE)" \
+          OMP_PLACES=$(PLACES) \
+          OMP_PROC_BIND=$(PROC_BIND) \
+          OMP_DYNAMIC=false
+
+# Build parallel classifier
+$(PARALLEL_TARGET): $(SRC_DIR)/main.cpp \
+                    $(SRC_DIR)/dataset.cpp \
+                    $(KNN_SOURCES) \
+                    $(KNN_HEADERS) \
+                    Makefile | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) $(OMPFLAGS) \
+		-DKNN_PARALLEL -I$(INCLUDE_DIR) \
+		$(SRC_DIR)/main.cpp \
+		$(SRC_DIR)/dataset.cpp \
+		$(KNN_SOURCES) \
+		-o $(PARALLEL_TARGET)
+
+# Build OpenMP version
+parallel: $(PARALLEL_TARGET)
+
+# Execute OpenMP version
+run-parallel: $(PARALLEL_TARGET)
+	$(OMP_ENV) ./$(PARALLEL_TARGET) $(K) $(METRIC) $(COUNT)
+
+all: $(PARALLEL_TARGET)
+
+.PHONY: parallel run-parallel
+
+
+# OpenMP correctness tests
+PARALLEL_TEST = $(BUILD_DIR)/test_parallel
+
+$(PARALLEL_TEST): $(TEST_DIR)/test_parallel.cpp \
+                  $(SRC_DIR)/dataset.cpp \
+                  $(KNN_SOURCES) \
+                  $(KNN_HEADERS) \
+                  Makefile | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) $(OMPFLAGS) \
+		-I$(INCLUDE_DIR) \
+		$(TEST_DIR)/test_parallel.cpp \
+		$(SRC_DIR)/dataset.cpp \
+		$(KNN_SOURCES) \
+		-o $(PARALLEL_TEST)
+
+test-parallel: $(PARALLEL_TEST)
+
+run-parallel-tests: $(PARALLEL_TEST)
+	$(OMP_ENV) ./$(PARALLEL_TEST)
+
+test: run-parallel-tests
+
+.PHONY: test-parallel run-parallel-tests
+
+# Code formatting
+CLANG_FORMAT ?= clang-format
+
+FORMAT_FILES = $(wildcard src/*.cpp) \
+               $(wildcard include/*.hpp) \
+               $(wildcard tests/*.cpp) \
+               $(wildcard benchmarks/*.cpp)
+
+# Format all source files
+format:
+	$(CLANG_FORMAT) -i $(FORMAT_FILES)
+
+# Check formatting without modifying files
+format-check:
+	$(CLANG_FORMAT) --dry-run --Werror $(FORMAT_FILES)
+
+.PHONY: format format-check
