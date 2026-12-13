@@ -99,3 +99,62 @@ run-distance: $(DISTANCE_TEST)
 test: run run-dataset run-distance
 
 .PHONY: test-distance run-distance test
+
+
+# k-NN module
+KNN_TARGET = $(BUILD_DIR)/knn_sequential
+KNN_TEST = $(BUILD_DIR)/test_knn
+
+KNN_SOURCES = $(SRC_DIR)/knn.cpp \
+              $(SRC_DIR)/distance.cpp
+
+KNN_HEADERS = $(INCLUDE_DIR)/knn.hpp \
+              $(INCLUDE_DIR)/distance.hpp \
+              $(INCLUDE_DIR)/dataset.hpp
+
+# Runtime parameters
+K ?= 5
+METRIC ?= euclidean
+COUNT ?= 100
+
+# Build sequential classifier
+$(KNN_TARGET): $(SRC_DIR)/main.cpp \
+               $(SRC_DIR)/dataset.cpp \
+               $(KNN_SOURCES) \
+               $(KNN_HEADERS) \
+               Makefile | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) -I$(INCLUDE_DIR) \
+		$(SRC_DIR)/main.cpp \
+		$(SRC_DIR)/dataset.cpp \
+		$(KNN_SOURCES) \
+		-o $(KNN_TARGET)
+
+# Build k-NN unit tests
+$(KNN_TEST): $(TEST_DIR)/test_knn.cpp \
+             $(KNN_SOURCES) \
+             $(KNN_HEADERS) \
+             Makefile | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) -I$(INCLUDE_DIR) \
+		$(TEST_DIR)/test_knn.cpp \
+		$(KNN_SOURCES) \
+		-o $(KNN_TEST)
+
+# Sequential version
+sequential: $(KNN_TARGET)
+
+# Build and execute classifier
+run-sequential: $(KNN_TARGET)
+	./$(KNN_TARGET) $(K) $(METRIC) $(COUNT)
+
+# Build unit tests
+test-knn: $(KNN_TEST)
+
+# Execute unit tests
+run-knn-tests: $(KNN_TEST)
+	./$(KNN_TEST)
+
+# Extend existing targets
+all: $(KNN_TARGET)
+test: run-knn-tests
+
+.PHONY: sequential run-sequential test-knn run-knn-tests
