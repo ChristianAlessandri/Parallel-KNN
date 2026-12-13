@@ -72,3 +72,30 @@ run-dataset: $(DATASET_TEST)
 	./$(DATASET_TEST)
 
 .PHONY: download test-dataset run-dataset
+
+# Distance module
+DISTANCE_TEST = $(BUILD_DIR)/test_distance
+
+# Disable automatic vectorization
+SCALARFLAGS = -fno-tree-vectorize
+
+$(DISTANCE_TEST): $(TEST_DIR)/test_distance.cpp \
+                 $(SRC_DIR)/distance.cpp \
+                 $(INCLUDE_DIR)/distance.hpp \
+                 Makefile | $(BUILD_DIR)
+	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) -I$(INCLUDE_DIR) \
+		$(TEST_DIR)/test_distance.cpp \
+		$(SRC_DIR)/distance.cpp \
+		-o $(DISTANCE_TEST)
+
+# Compile distance tests
+test-distance: $(DISTANCE_TEST)
+
+# Execute distance tests
+run-distance: $(DISTANCE_TEST)
+	./$(DISTANCE_TEST)
+
+# Execute all tests
+test: run run-dataset run-distance
+
+.PHONY: test-distance run-distance test
