@@ -1,0 +1,23 @@
+
+# Build artifacts
+/build/
+*.o
+*.out
+*.exe
+
+# Datasets
+/data/*
+!/data/.gitkeep
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# IDE
+.vscode/
+.idea/
+
+# Temporary files
+*.tmp
+*.log
