@@ -1,241 +1,152 @@
-# Compiler
-CXX = g++
+.DEFAULT_GOAL := all
 
-# Compiler flags
+# Toolchain and compiler flags
+CXX = g++
 CXXFLAGS = -std=c++20 -O3 -march=native -Wall -Wextra
+SCALARFLAGS = -fno-tree-vectorize
 OMPFLAGS = -fopenmp
+CLANG_FORMAT ?= clang-format
 
 # Directories
 BUILD_DIR = build
+SRC_DIR = src
+INCLUDE_DIR = include
 TEST_DIR = tests
 
-# Executable
-TARGET = $(BUILD_DIR)/test_openmp
-
-# Source file
-SRC = $(TEST_DIR)/test_openmp.cpp
-
-# OpenMP threads
-THREADS ?= 4
-
-# Default target
-all: $(TARGET)
-
-# Compilation
-$(TARGET): $(SRC) Makefile | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) $(OMPFLAGS) $(SRC) -o $(TARGET)
-
-# Create build directory
-$(BUILD_DIR):
-	mkdir -p $(BUILD_DIR)
-
-# Compile and execute
-run: $(TARGET)
-	OMP_NUM_THREADS=$(THREADS) ./$(TARGET)
-
-# Remove build artifacts
-clean:
-	rm -rf $(BUILD_DIR)
-
-# Force recompilation
-rebuild:
-	$(MAKE) clean
-	$(MAKE) all
-
-.PHONY: all run clean rebuild
-
-# Dataset module
-INCLUDE_DIR = include
-SRC_DIR = src
-
-DATASET_TEST = $(BUILD_DIR)/test_dataset
-
-$(DATASET_TEST): $(TEST_DIR)/test_dataset.cpp \
-                $(SRC_DIR)/dataset.cpp \
-                $(INCLUDE_DIR)/dataset.hpp \
-                Makefile | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) -I$(INCLUDE_DIR) \
-		$(TEST_DIR)/test_dataset.cpp \
-		$(SRC_DIR)/dataset.cpp \
-		-o $(DATASET_TEST)
-
-# Download MNIST
-download:
-	bash scripts/download_mnist.sh
-
-# Compile dataset test
-test-dataset: $(DATASET_TEST)
-
-# Execute dataset test
-run-dataset: $(DATASET_TEST)
-	./$(DATASET_TEST)
-
-.PHONY: download test-dataset run-dataset
-
-# Distance module
-DISTANCE_TEST = $(BUILD_DIR)/test_distance
-
-# Disable automatic vectorization
-SCALARFLAGS = -fno-tree-vectorize
-
-$(DISTANCE_TEST): $(TEST_DIR)/test_distance.cpp \
-                 $(SRC_DIR)/distance.cpp \
-                 $(INCLUDE_DIR)/distance.hpp \
-                 Makefile | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) -I$(INCLUDE_DIR) \
-		$(TEST_DIR)/test_distance.cpp \
-		$(SRC_DIR)/distance.cpp \
-		-o $(DISTANCE_TEST)
-
-# Compile distance tests
-test-distance: $(DISTANCE_TEST)
-
-# Execute distance tests
-run-distance: $(DISTANCE_TEST)
-	./$(DISTANCE_TEST)
-
-# Execute all tests
-test: run run-dataset run-distance
-
-.PHONY: test-distance run-distance test
-
-
-# k-NN module
-KNN_TARGET = $(BUILD_DIR)/knn_sequential
-KNN_TEST = $(BUILD_DIR)/test_knn
-
-KNN_SOURCES = $(SRC_DIR)/knn.cpp \
-              $(SRC_DIR)/distance.cpp
-
-KNN_HEADERS = $(INCLUDE_DIR)/knn.hpp \
-              $(INCLUDE_DIR)/distance.hpp \
-              $(INCLUDE_DIR)/dataset.hpp
+CPPFLAGS += -I$(INCLUDE_DIR)
 
 # Runtime parameters
 K ?= 5
 METRIC ?= euclidean
 COUNT ?= 100
-
-# Build sequential classifier
-$(KNN_TARGET): $(SRC_DIR)/main.cpp \
-               $(SRC_DIR)/dataset.cpp \
-               $(KNN_SOURCES) \
-               $(KNN_HEADERS) \
-               Makefile | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) -I$(INCLUDE_DIR) \
-		$(SRC_DIR)/main.cpp \
-		$(SRC_DIR)/dataset.cpp \
-		$(KNN_SOURCES) \
-		-o $(KNN_TARGET)
-
-# Build k-NN unit tests
-$(KNN_TEST): $(TEST_DIR)/test_knn.cpp \
-             $(KNN_SOURCES) \
-             $(KNN_HEADERS) \
-             Makefile | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) -I$(INCLUDE_DIR) \
-		$(TEST_DIR)/test_knn.cpp \
-		$(KNN_SOURCES) \
-		-o $(KNN_TEST)
-
-# Sequential version
-sequential: $(KNN_TARGET)
-
-# Build and execute classifier
-run-sequential: $(KNN_TARGET)
-	./$(KNN_TARGET) $(K) $(METRIC) $(COUNT)
-
-# Build unit tests
-test-knn: $(KNN_TEST)
-
-# Execute unit tests
-run-knn-tests: $(KNN_TEST)
-	./$(KNN_TEST)
-
-# Extend existing targets
-all: $(KNN_TARGET)
-test: run-knn-tests
-
-.PHONY: sequential run-sequential test-knn run-knn-tests
-
-
-# OpenMP classifier
-PARALLEL_TARGET = $(BUILD_DIR)/knn_parallel
-
-# OpenMP runtime configuration
+THREADS ?= 4
 SCHEDULE ?= static
 PLACES ?= cores
 PROC_BIND ?= spread
 
+KNN_ARGS = $(K) $(METRIC) $(COUNT)
 OMP_ENV = OMP_NUM_THREADS=$(THREADS) \
           OMP_SCHEDULE="$(SCHEDULE)" \
-          OMP_PLACES=$(PLACES) \
-          OMP_PROC_BIND=$(PROC_BIND) \
+          OMP_PLACES="$(PLACES)" \
+          OMP_PROC_BIND="$(PROC_BIND)" \
           OMP_DYNAMIC=false
 
-# Build parallel classifier
-$(PARALLEL_TARGET): $(SRC_DIR)/main.cpp \
-                    $(SRC_DIR)/dataset.cpp \
-                    $(KNN_SOURCES) \
-                    $(KNN_HEADERS) \
-                    Makefile | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) $(OMPFLAGS) \
-		-DKNN_PARALLEL -I$(INCLUDE_DIR) \
-		$(SRC_DIR)/main.cpp \
-		$(SRC_DIR)/dataset.cpp \
-		$(KNN_SOURCES) \
-		-o $(PARALLEL_TARGET)
+# Source modules and dependencies
+DATASET_SRC = $(SRC_DIR)/dataset.cpp
+DATASET_HDR = $(INCLUDE_DIR)/dataset.hpp
+DISTANCE_SRC = $(SRC_DIR)/distance.cpp
+DISTANCE_HDR = $(INCLUDE_DIR)/distance.hpp
+KNN_SOURCES = $(SRC_DIR)/knn.cpp $(DISTANCE_SRC)
+KNN_HEADERS = $(INCLUDE_DIR)/knn.hpp $(DISTANCE_HDR) $(DATASET_HDR)
+APP_SOURCES = $(SRC_DIR)/main.cpp $(DATASET_SRC) $(KNN_SOURCES)
 
-# Build OpenMP version
-parallel: $(PARALLEL_TARGET)
-
-# Execute OpenMP version
-run-parallel: $(PARALLEL_TARGET)
-	$(OMP_ENV) ./$(PARALLEL_TARGET) $(K) $(METRIC) $(COUNT)
-
-all: $(PARALLEL_TARGET)
-
-.PHONY: parallel run-parallel
-
-
-# OpenMP correctness tests
+# Executables
+OPENMP_TEST = $(BUILD_DIR)/test_openmp
+DATASET_TEST = $(BUILD_DIR)/test_dataset
+DISTANCE_TEST = $(BUILD_DIR)/test_distance
+KNN_TEST = $(BUILD_DIR)/test_knn
 PARALLEL_TEST = $(BUILD_DIR)/test_parallel
+KNN_TARGET = $(BUILD_DIR)/knn_sequential
+PARALLEL_TARGET = $(BUILD_DIR)/knn_parallel
 
-$(PARALLEL_TEST): $(TEST_DIR)/test_parallel.cpp \
-                  $(SRC_DIR)/dataset.cpp \
-                  $(KNN_SOURCES) \
-                  $(KNN_HEADERS) \
-                  Makefile | $(BUILD_DIR)
-	$(CXX) $(CXXFLAGS) $(SCALARFLAGS) $(OMPFLAGS) \
-		-I$(INCLUDE_DIR) \
-		$(TEST_DIR)/test_parallel.cpp \
-		$(SRC_DIR)/dataset.cpp \
-		$(KNN_SOURCES) \
-		-o $(PARALLEL_TEST)
+BINARIES = $(OPENMP_TEST) $(DATASET_TEST) $(DISTANCE_TEST) \
+           $(KNN_TEST) $(PARALLEL_TEST) $(KNN_TARGET) $(PARALLEL_TARGET)
 
+# Public build targets
+all: $(OPENMP_TEST) sequential parallel
+sequential: $(KNN_TARGET)
+parallel: $(PARALLEL_TARGET)
+test-dataset: $(DATASET_TEST)
+test-distance: $(DISTANCE_TEST)
+test-knn: $(KNN_TEST)
 test-parallel: $(PARALLEL_TEST)
+
+# Variant-specific flags (do not propagate to prerequisites)
+$(OPENMP_TEST): private BUILD_FLAGS = $(OMPFLAGS)
+$(DISTANCE_TEST) $(KNN_TEST) $(KNN_TARGET): private BUILD_FLAGS = $(SCALARFLAGS)
+$(PARALLEL_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS)
+$(PARALLEL_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) -DKNN_PARALLEL
+
+# Source and header dependencies
+$(OPENMP_TEST): $(TEST_DIR)/test_openmp.cpp
+$(DATASET_TEST): $(TEST_DIR)/test_dataset.cpp $(DATASET_SRC) $(DATASET_HDR)
+$(DISTANCE_TEST): $(TEST_DIR)/test_distance.cpp $(DISTANCE_SRC) $(DISTANCE_HDR)
+$(KNN_TEST): $(TEST_DIR)/test_knn.cpp $(KNN_SOURCES) $(KNN_HEADERS)
+$(PARALLEL_TEST): $(TEST_DIR)/test_parallel.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
+$(KNN_TARGET) $(PARALLEL_TARGET): $(APP_SOURCES) $(KNN_HEADERS)
+
+# Shared compilation and linking recipe
+$(BINARIES): Makefile | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(BUILD_FLAGS) $(LDFLAGS) $(filter %.cpp,$^) $(LDLIBS) -o $@
+
+$(BUILD_DIR):
+	mkdir -p $@
+
+# Run classifiers
+run-sequential: $(KNN_TARGET)
+	./$(KNN_TARGET) $(KNN_ARGS)
+
+run-parallel: $(PARALLEL_TARGET)
+	$(OMP_ENV) ./$(PARALLEL_TARGET) $(KNN_ARGS)
+
+# Correctness tests
+run: $(OPENMP_TEST)
+	OMP_NUM_THREADS=$(THREADS) ./$(OPENMP_TEST)
+
+run-dataset: $(DATASET_TEST)
+	./$(DATASET_TEST)
+
+run-distance: $(DISTANCE_TEST)
+	./$(DISTANCE_TEST)
+
+run-knn-tests: $(KNN_TEST)
+	./$(KNN_TEST)
 
 run-parallel-tests: $(PARALLEL_TEST)
 	$(OMP_ENV) ./$(PARALLEL_TEST)
 
-test: run-parallel-tests
+test: run run-dataset run-distance run-knn-tests run-parallel-tests
 
-.PHONY: test-parallel run-parallel-tests
+# Dataset and formatting tools
+download:
+	bash scripts/download_mnist.sh
 
-# Code formatting
-CLANG_FORMAT ?= clang-format
+FORMAT_FILES = $(wildcard $(SRC_DIR)/*.cpp $(INCLUDE_DIR)/*.hpp \
+                         $(TEST_DIR)/*.cpp benchmarks/*.cpp)
 
-FORMAT_FILES = $(wildcard src/*.cpp) \
-               $(wildcard include/*.hpp) \
-               $(wildcard tests/*.cpp) \
-               $(wildcard benchmarks/*.cpp)
-
-# Format all source files
 format:
 	$(CLANG_FORMAT) -i $(FORMAT_FILES)
 
-# Check formatting without modifying files
 format-check:
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMAT_FILES)
 
-.PHONY: format format-check
+# Maintenance
+clean:
+	$(RM) -r $(BUILD_DIR)
+
+rebuild:
+	$(MAKE) clean
+	$(MAKE) all
+
+help:
+	@printf '%s\n' \
+	    'Build:' \
+	    '  make                       Build both classifiers and OpenMP smoke test' \
+	    '  make sequential            Build scalar sequential classifier' \
+	    '  make parallel              Build scalar OpenMP classifier' \
+	    'Run:' \
+	    '  make run-sequential K=5 METRIC=euclidean COUNT=1000' \
+	    '  make run-parallel THREADS=6 SCHEDULE=static COUNT=1000' \
+	    'Tests:' \
+	    '  make test                  Run all correctness tests' \
+	    '  make run-parallel-tests THREADS=12 SCHEDULE=dynamic,1' \
+	    'Tools:' \
+	    '  make download              Download MNIST' \
+	    '  make format                Format C++ files' \
+	    '  make format-check          Check formatting' \
+	    '  make clean                 Remove build artifacts' \
+	    '  make rebuild               Clean and rebuild default targets'
+
+.PHONY: all sequential parallel test test-dataset test-distance test-knn test-parallel \
+        run run-sequential run-parallel run-dataset run-distance run-knn-tests \
+        run-parallel-tests download format format-check clean rebuild help
