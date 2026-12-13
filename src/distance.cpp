@@ -1,9 +1,9 @@
-
 #include "distance.hpp"
 
 #include <algorithm>
 #include <cmath>
 
+// Squared distance preserves the nearest-neighbor ordering without a square root.
 double euclideanSquared(const float* a, const float* b, std::size_t dimensions) noexcept {
     double sum = 0.0;
 
@@ -30,7 +30,7 @@ double cosineDistance(const float* a, const float* b, std::size_t dimensions) no
         normB += y * y;
     }
 
-    // Handle zero vectors
+    // Convention: two zero vectors have distance 0; one zero vector has distance 1.
     if (normA == 0.0 && normB == 0.0) {
         return 0.0;
     }
@@ -41,5 +41,6 @@ double cosineDistance(const float* a, const float* b, std::size_t dimensions) no
 
     const double similarity = dot / (std::sqrt(normA) * std::sqrt(normB));
 
+    // Clamp to compensate for floating-point roundoff.
     return 1.0 - std::clamp(similarity, -1.0, 1.0);
 }

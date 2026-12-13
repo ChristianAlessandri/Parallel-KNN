@@ -36,21 +36,24 @@ DATASET_SRC = $(SRC_DIR)/dataset.cpp
 DATASET_HDR = $(INCLUDE_DIR)/dataset.hpp
 DISTANCE_SRC = $(SRC_DIR)/distance.cpp
 DISTANCE_HDR = $(INCLUDE_DIR)/distance.hpp
+METRICS_SRC = $(SRC_DIR)/metrics.cpp
+METRICS_HDR = $(INCLUDE_DIR)/metrics.hpp
 KNN_SOURCES = $(SRC_DIR)/knn.cpp $(DISTANCE_SRC)
 KNN_HEADERS = $(INCLUDE_DIR)/knn.hpp $(DISTANCE_HDR) $(DATASET_HDR)
-APP_SOURCES = $(SRC_DIR)/main.cpp $(DATASET_SRC) $(KNN_SOURCES)
+APP_SOURCES = $(SRC_DIR)/main.cpp $(DATASET_SRC) $(KNN_SOURCES) $(METRICS_SRC)
 
 # Executables
 OPENMP_TEST = $(BUILD_DIR)/test_openmp
 DATASET_TEST = $(BUILD_DIR)/test_dataset
 DISTANCE_TEST = $(BUILD_DIR)/test_distance
+METRICS_TEST = $(BUILD_DIR)/test_metrics
 KNN_TEST = $(BUILD_DIR)/test_knn
 PARALLEL_TEST = $(BUILD_DIR)/test_parallel
 KNN_TARGET = $(BUILD_DIR)/knn_sequential
 PARALLEL_TARGET = $(BUILD_DIR)/knn_parallel
 
 BINARIES = $(OPENMP_TEST) $(DATASET_TEST) $(DISTANCE_TEST) \
-           $(KNN_TEST) $(PARALLEL_TEST) $(KNN_TARGET) $(PARALLEL_TARGET)
+           $(KNN_TEST) $(PARALLEL_TEST) $(METRICS_TEST) $(KNN_TARGET) $(PARALLEL_TARGET)
 
 # Public build targets
 all: $(OPENMP_TEST) sequential parallel
@@ -58,6 +61,7 @@ sequential: $(KNN_TARGET)
 parallel: $(PARALLEL_TARGET)
 test-dataset: $(DATASET_TEST)
 test-distance: $(DISTANCE_TEST)
+test-metrics: $(METRICS_TEST)
 test-knn: $(KNN_TEST)
 test-parallel: $(PARALLEL_TEST)
 
@@ -71,9 +75,10 @@ $(PARALLEL_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) -DKNN_PARAL
 $(OPENMP_TEST): $(TEST_DIR)/test_openmp.cpp
 $(DATASET_TEST): $(TEST_DIR)/test_dataset.cpp $(DATASET_SRC) $(DATASET_HDR)
 $(DISTANCE_TEST): $(TEST_DIR)/test_distance.cpp $(DISTANCE_SRC) $(DISTANCE_HDR)
+$(METRICS_TEST): $(TEST_DIR)/test_metrics.cpp $(METRICS_SRC) $(METRICS_HDR)
 $(KNN_TEST): $(TEST_DIR)/test_knn.cpp $(KNN_SOURCES) $(KNN_HEADERS)
 $(PARALLEL_TEST): $(TEST_DIR)/test_parallel.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
-$(KNN_TARGET) $(PARALLEL_TARGET): $(APP_SOURCES) $(KNN_HEADERS)
+$(KNN_TARGET) $(PARALLEL_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
 
 # Shared compilation and linking recipe
 $(BINARIES): Makefile | $(BUILD_DIR)
@@ -105,7 +110,10 @@ run-knn-tests: $(KNN_TEST)
 run-parallel-tests: $(PARALLEL_TEST)
 	$(OMP_ENV) ./$(PARALLEL_TEST)
 
-test: run run-dataset run-distance run-knn-tests run-parallel-tests
+run-metrics-tests: $(METRICS_TEST)
+	./$(METRICS_TEST)
+
+test: run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests
 
 # Dataset and formatting tools
 download:
@@ -139,6 +147,7 @@ help:
 	    '  make run-parallel THREADS=6 SCHEDULE=static COUNT=1000' \
 	    'Tests:' \
 	    '  make test                  Run all correctness tests' \
+	    '  make run-metrics-tests     Run accuracy unit tests' \
 	    '  make run-parallel-tests THREADS=12 SCHEDULE=dynamic,1' \
 	    'Tools:' \
 	    '  make download              Download MNIST' \
@@ -149,4 +158,4 @@ help:
 
 .PHONY: all sequential parallel test test-dataset test-distance test-knn test-parallel \
         run run-sequential run-parallel run-dataset run-distance run-knn-tests \
-        run-parallel-tests download format format-check clean rebuild help
+        run-parallel-tests test-metrics run-metrics-tests download format format-check clean rebuild help
