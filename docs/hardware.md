@@ -34,7 +34,12 @@
 - Environment: Windows Subsystem for Linux 2
 - Hypervisor: Microsoft Hyper-V
 - Kernel: 6.18.58.1-microsoft-standard-WSL2
-- Compiler: TBD
+- Compiler: GCC 13.3.0 (Ubuntu 13.3.0-6ubuntu2~24.04.2)
+- GNU Make: 4.3
+- Python: 3.12.3
+- Clang-Format: 18.1.3
+- Git: 2.43.0
+- GCC native architecture and tuning: znver4
 - Language standard: C++20
 
 ## Experimental Environment

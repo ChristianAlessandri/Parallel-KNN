@@ -12,9 +12,7 @@ int main() {
         int total = omp_get_num_threads();
 
 #pragma omp critical
-        {
-            std::cout << "Hello from thread " << id << " / " << total << '\n';
-        }
+        { std::cout << "Hello from thread " << id << " / " << total << '\n'; }
     }
 
     return 0;

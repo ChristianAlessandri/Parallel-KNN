@@ -6,6 +6,8 @@ CXXFLAGS = -std=c++20 -O3 -march=native -Wall -Wextra
 SCALARFLAGS = -fno-tree-vectorize
 OMPFLAGS = -fopenmp
 CLANG_FORMAT ?= clang-format
+PYTHON ?= python3
+BENCHMARK_ARGS ?=
 
 # Directories
 BUILD_DIR = build
@@ -128,6 +130,10 @@ format:
 format-check:
 	$(CLANG_FORMAT) --dry-run --Werror $(FORMAT_FILES)
 
+# Performance benchmarks
+benchmark:
+	$(PYTHON) scripts/benchmark.py $(BENCHMARK_ARGS)
+
 # Maintenance
 clean:
 	$(RM) -r $(BUILD_DIR)
@@ -153,9 +159,10 @@ help:
 	    '  make download              Download MNIST' \
 	    '  make format                Format C++ files' \
 	    '  make format-check          Check formatting' \
+	    '  make benchmark             Run scalar performance benchmarks' \
 	    '  make clean                 Remove build artifacts' \
 	    '  make rebuild               Clean and rebuild default targets'
 
 .PHONY: all sequential parallel test test-dataset test-distance test-knn test-parallel \
         run run-sequential run-parallel run-dataset run-distance run-knn-tests \
-        run-parallel-tests test-metrics run-metrics-tests download format format-check clean rebuild help
+        run-parallel-tests test-metrics run-metrics-tests download format format-check clean rebuild help benchmark

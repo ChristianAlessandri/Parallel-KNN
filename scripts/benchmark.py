@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Collect scalar sequential/OpenMP k-NN measurements without external packages."""
+
+import argparse
+import csv
+from datetime import datetime, timezone
+import hashlib
+import itertools
+import json
+import math
+import os
+from pathlib import Path
+import random
+import re
+import shlex
+import statistics
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def positive(value):
+    n = int(value)
+    if n <= 0:
+        raise argparse.ArgumentTypeError('expected a positive integer')
+    return n
+
+
+def parse_args():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--counts', nargs='+', type=positive, default=[1000])
+    p.add_argument('--k', nargs='+', type=positive, default=[5])
+    p.add_argument('--metrics', nargs='+', choices=['euclidean', 'cosine'], default=['euclidean'])
+    p.add_argument('--threads', nargs='+', type=positive, default=[1, 2, 3, 4, 6, 8, 12])
+    p.add_argument('--schedules', nargs='+', default=['static'])
+    p.add_argument('--repeats', type=positive, default=5)
+    p.add_argument('--warmups', type=int, default=1)
+    p.add_argument('--seed', type=int, default=42)
+    p.add_argument('--places', default='cores')
+    p.add_argument('--proc-bind', choices=['close', 'spread'], default='spread')
+    p.add_argument('--output', type=Path, default=ROOT / 'results')
+    a = p.parse_args()
+    if a.warmups < 0 or max(a.counts) > 10000:
+        p.error('warmups must be nonnegative and counts must be <= 10000')
+    if any(not re.fullmatch(r'(static|dynamic|guided)(,[1-9][0-9]*)?', s) for s in a.schedules):
+        p.error('schedules must be static, dynamic or guided, optionally followed by ,chunk')
+    for key in ('counts', 'k', 'metrics', 'threads', 'schedules'):
+        setattr(a, key, list(dict.fromkeys(getattr(a, key))))
+    return a
+
+
+def capture(command, env):
+    try:
+        r = subprocess.run(command, cwd=ROOT, env=env, text=True, stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, check=False)
+        return {'returncode': r.returncode, 'output': r.stdout.strip()}
+    except OSError as e:
+        return {'returncode': None, 'output': str(e)}
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with path.open('rb') as f:
+        for block in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(block)
+    return h.hexdigest()
+
+
+def extract(output, pattern):
+    m = re.search(pattern, output, re.MULTILINE)
+    if not m:
+        raise RuntimeError(f'Cannot parse output: {pattern}')
+    return m.groups()
+
+
+def run_one(config, phase, repetition, index, env, args, folder):
+    mode, metric, k, count, threads, schedule = config
+    binary = ROOT / 'build' / ('knn_sequential' if mode == 'sequential' else 'knn_parallel')
+    run_env = env.copy()
+    if mode == 'openmp':
+        run_env.update(OMP_NUM_THREADS=str(threads), OMP_SCHEDULE=schedule,
+                       OMP_PLACES=args.places, OMP_PROC_BIND=args.proc_bind, OMP_DYNAMIC='false')
+    cmd = [str(binary), str(k), metric, str(count)]
+    r = subprocess.run(cmd, cwd=ROOT, env=run_env, text=True, capture_output=True)
+    log = folder / 'logs' / f'{index:04d}.txt'
+    log.write_text(f'{shlex.join(cmd)}\n{config}\n{phase} {repetition}\n'
+                   f'\nSTDOUT\n{r.stdout}\nSTDERR\n{r.stderr}', encoding='utf-8')
+    if r.returncode != 0:
+        raise RuntimeError(f'Classifier exited with {r.returncode}; see {log}')
+    correct, total = map(int, extract(r.stdout, r'^Correct predictions: (\d+) / (\d+)\s*$'))
+    elapsed, = extract(r.stdout, r'^Execution time: ([0-9.eE+\-]+) s\s*$')
+    training, = extract(r.stdout, r'^Training samples: (\d+)\s*$')
+    dimensions, = extract(r.stdout, r'^Dimensions: (\d+)\s*$')
+    actual_mode, = extract(r.stdout, r'^Mode: ([^\r\n]+)')
+    actual_metric, = extract(r.stdout, r'^Metric: (\w+)\s*$')
+    actual_k, = extract(r.stdout, r'^k: (\d+)\s*$')
+    elapsed = float(elapsed)
+    expected_mode = 'sequential' if mode == 'sequential' else 'OpenMP'
+    if (total != count or not 0 <= correct <= total or actual_mode != expected_mode
+            or actual_metric != metric or int(actual_k) != k or not math.isfinite(elapsed)
+            or elapsed <= 0):
+        raise RuntimeError(f'Invalid measurement (try a larger count if time rounds to zero): {log}')
+    return dict(mode=mode, metric=metric, k=k, count=count, threads_requested=threads,
+                schedule=schedule, phase=phase, repetition=repetition, order=index,
+                training_samples=int(training), dimensions=int(dimensions), correct=correct,
+                accuracy_percent=100 * correct / total, time_s=elapsed)
+
+
+def write_summary(folder, rows):
+    measured = [r for r in rows if r['phase'] == 'measurement']
+    keys = ('mode', 'metric', 'k', 'count', 'threads_requested', 'schedule')
+    groups = {}
+    for r in measured:
+        groups.setdefault(tuple(r[k] for k in keys), []).append(r)
+    baseline = {(key[1], key[2], key[3]): statistics.mean(r['time_s'] for r in group)
+                for key, group in groups.items() if key[0] == 'sequential'}
+    summary = []
+    for key, group in sorted(groups.items(), key=lambda item: (item[0][1:4], item[0][0] != 'sequential', item[0][5], item[0][4])):
+        times = [r['time_s'] for r in group]
+        mean = statistics.mean(times)
+        speedup = baseline[key[1:4]] / mean
+        row = dict(zip(keys, key))
+        row.update(n=len(times), mean_s=mean, median_s=statistics.median(times),
+                   std_s=statistics.stdev(times) if len(times) > 1 else '',
+                   min_s=min(times), max_s=max(times), accuracy_percent=group[0]['accuracy_percent'],
+                   speedup=speedup, efficiency_percent=100 * speedup / key[4])
+        summary.append(row)
+    with (folder / 'summary.csv').open('w', newline='', encoding='utf-8') as f:
+        writer = csv.DictWriter(f, fieldnames=list(summary[0]))
+        writer.writeheader()
+        for row in summary:
+            writer.writerow({k: f'{v:.8f}' if isinstance(v, float) else v for k, v in row.items()})
+    for row in summary:
+        print(f"{row['metric']:9} k={row['k']:2} N={row['count']:5} {row['mode']:10} "
+              f"p={row['threads_requested']:2} {row['schedule']:10} "
+              f"mean={row['mean_s']:.4f}s speedup={row['speedup']:.3f}x "
+              f"eff={row['efficiency_percent']:.1f}%")
+
+
+def main():
+    args = parse_args()
+    # Avoid inherited OpenMP and alternative runtime settings contaminating experiments.
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('OMP_', 'GOMP_', 'KMP_'))}
+    env['LC_ALL'] = 'C'
+    configs = []
+    for metric, k, count in itertools.product(args.metrics, args.k, args.counts):
+        configs.append(('sequential', metric, k, count, 1, 'none'))
+        configs.extend(('openmp', metric, k, count, p, s)
+                       for s in args.schedules for p in args.threads)
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
+    folder = args.output.resolve() / f'scalar_{stamp}'
+    (folder / 'logs').mkdir(parents=True, exist_ok=False)
+    print(f'Results: {folder}', flush=True)
+    metadata = {'arguments': vars(args).copy(), 'timestamp_utc': stamp, 'status': 'incomplete',
+                'git_head': capture(['git', 'rev-parse', 'HEAD'], env),
+                'git_status': capture(['git', 'status', '--short'], env),
+                'git_tags': capture(['git', 'tag', '--points-at', 'HEAD'], env),
+                'hardware': capture(['lscpu'], env), 'memory': capture(['free', '-h'], env),
+                'kernel': capture(['uname', '-a'], env),
+                'compiler_default': capture(['g++', '--version'], env),
+                'make_version': capture(['make', '--version'], env),
+                'cpu_affinity': sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else None,
+                'dataset_sha256': {}, 'build_command': ['make', '-B', 'sequential', 'parallel'],
+                'timing': 'Classifier reported time; fresh process per run; 4 decimal places',
+                'thread_counts': 'Requested thread counts; not measured inside parallel region'}
+    def save_metadata():
+        (folder / 'metadata.json').write_text(json.dumps(metadata, indent=2, default=str) + '\n', encoding='utf-8')
+    save_metadata()
+    try:
+        for name in ('train-images-idx3-ubyte', 'train-labels-idx1-ubyte',
+                     't10k-images-idx3-ubyte', 't10k-labels-idx1-ubyte'):
+            metadata['dataset_sha256'][name] = sha256(ROOT / 'data' / 'mnist' / name)
+        print('Building both scalar variants...', flush=True)
+        metadata['build'] = capture(metadata['build_command'], env)
+        (folder / 'build.log').write_text(metadata['build']['output'] + '\n', encoding='utf-8')
+        save_metadata()
+        if metadata['build']['returncode'] != 0:
+            raise RuntimeError('Build failed; see build.log')
+        metadata['binary_sha256'] = {name: sha256(ROOT / 'build' / name)
+                                     for name in ('knn_sequential', 'knn_parallel')}
+        save_metadata()
+        rng = random.Random(args.seed)
+        rows, expected = [], {}
+        index = 0
+        total_runs = len(configs) * (args.warmups + args.repeats)
+        with (folder / 'raw.csv').open('w', newline='', encoding='utf-8') as f:
+            writer = None
+            for phase, rounds in [('warmup', args.warmups), ('measurement', args.repeats)]:
+                for repetition in range(1, rounds + 1):
+                    order = configs.copy()
+                    rng.shuffle(order)
+                    for config in order:
+                        index += 1
+                        print(f'[{index}/{total_runs}] {phase} {repetition}: {config}', flush=True)
+                        row = run_one(config, phase, repetition, index, env, args, folder)
+                        if writer is None:
+                            writer = csv.DictWriter(f, fieldnames=list(row))
+                            writer.writeheader()
+                        writer.writerow(row)
+                        f.flush()
+                        rows.append(row)
+                        key = config[1:4]
+                        signature = (row['correct'], row['training_samples'], row['dimensions'])
+                        if expected.setdefault(key, signature) != signature:
+                            raise RuntimeError('Accuracy or dataset mismatch; inspect raw.csv and logs')
+                        print(f"  {row['time_s']:.4f}s | {row['accuracy_percent']:.2f}%", flush=True)
+        write_summary(folder, rows)
+        metadata['status'] = 'complete'
+        save_metadata()
+        print(f'Completed: {folder}', flush=True)
+        return 0
+    except (Exception, KeyboardInterrupt) as e:
+        metadata['status'] = 'failed' if not isinstance(e, KeyboardInterrupt) else 'interrupted'
+        metadata['error'] = str(e)
+        save_metadata()
+        print(f'Benchmark stopped: {e}\nPartial results: {folder}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
