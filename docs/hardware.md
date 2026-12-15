@@ -7,7 +7,6 @@
 - Physical cores: 6
 - Logical threads: 12
 - SMT: Enabled
-- Frequency boost: Enabled
 - NUMA nodes: 1
 
 ## Cache
@@ -19,23 +18,35 @@
 
 ## Instruction Sets
 
-- SSE / SSE2 / SSE4
+- SSE / SSE2
 - AVX / AVX2 / AVX-512
 - FMA
 
 ## Memory
 
-- System-visible RAM: 30 GiB
+- WSL-visible RAM: approximately 15 GiB
+- WSL swap: 4 GiB
 
 ## Software
 
-- OS: Linux
-- Kernel: 7.1.5-arch1-1
-- Compiler: GCC 16.2.1 (20260810)
+- Host OS: Windows 11
+- Guest OS: Ubuntu 24.04.5 LTS (Noble Numbat)
+- Environment: Windows Subsystem for Linux 2
+- Hypervisor: Microsoft Hyper-V
+- Kernel: 6.18.58.1-microsoft-standard-WSL2
+- Compiler: TBD
 - Language standard: C++20
 
 ## Experimental Environment
 
 All official performance benchmarks are performed
-on this machine. Other machines may be used for
-development and correctness testing.
+on the same physical machine using WSL2.
+
+The Linux guest exposes 6 cores and 12 logical
+processors, including AVX2, AVX-512 and FMA.
+
+Results obtained under native Linux are not mixed
+with results obtained under WSL2.
+
+Virtualization and host operating system activity
+may influence performance measurements.
