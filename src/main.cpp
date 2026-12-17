@@ -60,6 +60,10 @@ void printConfiguration(const Config& config, const Dataset& training) {
     std::cout << "Mode: sequential\n";
 #endif
 
+#ifdef KNN_SIMD
+    std::cout << "Vectorization: SIMD\n";
+#endif
+
     std::cout << "Training samples: " << training.size() << '\n'
               << "Test samples: " << config.count << '\n'
               << "Dimensions: " << training.dimensions() << '\n'

@@ -7,6 +7,9 @@
 double euclideanSquared(const float* a, const float* b, std::size_t dimensions) noexcept {
     double sum = 0.0;
 
+#ifdef KNN_SIMD
+#pragma omp simd reduction(+ : sum)
+#endif
     for (std::size_t i = 0; i < dimensions; ++i) {
         const double diff = static_cast<double>(a[i]) - b[i];
 
@@ -21,6 +24,9 @@ double cosineDistance(const float* a, const float* b, std::size_t dimensions) no
     double normA = 0.0;
     double normB = 0.0;
 
+#ifdef KNN_SIMD
+#pragma omp simd reduction(+ : dot, normA, normB)
+#endif
     for (std::size_t i = 0; i < dimensions; ++i) {
         const double x = a[i];
         const double y = b[i];

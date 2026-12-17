@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Collect scalar sequential/OpenMP k-NN measurements without external packages."""
+"""Collect scalar and optional SIMD sequential/OpenMP k-NN measurements without external packages."""
 
 import argparse
 import csv
@@ -18,6 +18,12 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+BINARIES = {
+    'sequential': 'knn_sequential',
+    'openmp': 'knn_parallel',
+    'sequential_simd': 'knn_simd',
+    'openmp_simd': 'knn_parallel_simd',
+}
 
 
 def positive(value):
@@ -29,6 +35,7 @@ def positive(value):
 
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--simd', action='store_true', help='include both SIMD variants')
     p.add_argument('--counts', nargs='+', type=positive, default=[1000])
     p.add_argument('--k', nargs='+', type=positive, default=[5])
     p.add_argument('--metrics', nargs='+', choices=['euclidean', 'cosine'], default=['euclidean'])
@@ -76,9 +83,9 @@ def extract(output, pattern):
 
 def run_one(config, phase, repetition, index, env, args, folder):
     mode, metric, k, count, threads, schedule = config
-    binary = ROOT / 'build' / ('knn_sequential' if mode == 'sequential' else 'knn_parallel')
+    binary = ROOT / 'build' / BINARIES[mode]
     run_env = env.copy()
-    if mode == 'openmp':
+    if mode.startswith('openmp'):
         run_env.update(OMP_NUM_THREADS=str(threads), OMP_SCHEDULE=schedule,
                        OMP_PLACES=args.places, OMP_PROC_BIND=args.proc_bind, OMP_DYNAMIC='false')
     cmd = [str(binary), str(k), metric, str(count)]
@@ -96,8 +103,10 @@ def run_one(config, phase, repetition, index, env, args, folder):
     actual_metric, = extract(r.stdout, r'^Metric: (\w+)\s*$')
     actual_k, = extract(r.stdout, r'^k: (\d+)\s*$')
     elapsed = float(elapsed)
-    expected_mode = 'sequential' if mode == 'sequential' else 'OpenMP'
+    expected_mode = 'OpenMP' if mode.startswith('openmp') else 'sequential'
+    actual_simd = bool(re.search(r'^Vectorization: SIMD\s*$', r.stdout, re.MULTILINE))
     if (total != count or not 0 <= correct <= total or actual_mode != expected_mode
+            or actual_simd != mode.endswith('_simd')
             or actual_metric != metric or int(actual_k) != k or not math.isfinite(elapsed)
             or elapsed <= 0):
         raise RuntimeError(f'Invalid measurement (try a larger count if time rounds to zero): {log}')
@@ -113,18 +122,26 @@ def write_summary(folder, rows):
     groups = {}
     for r in measured:
         groups.setdefault(tuple(r[k] for k in keys), []).append(r)
-    baseline = {(key[1], key[2], key[3]): statistics.mean(r['time_s'] for r in group)
-                for key, group in groups.items() if key[0] == 'sequential'}
+    means = {key: statistics.mean(r['time_s'] for r in group)
+             for key, group in groups.items()}
     summary = []
-    for key, group in sorted(groups.items(), key=lambda item: (item[0][1:4], item[0][0] != 'sequential', item[0][5], item[0][4])):
+    for key, group in sorted(groups.items(), key=lambda item: (item[0][1:4], list(BINARIES).index(item[0][0]), item[0][5], item[0][4])):
         times = [r['time_s'] for r in group]
         mean = statistics.mean(times)
-        speedup = baseline[key[1:4]] / mean
+        mode, metric, k, count, threads, schedule = key
+        scalar_mode = mode.removesuffix('_simd')
+        scalar_seq = ('sequential', metric, k, count, 1, 'none')
+        same_kernel_seq = ('sequential_simd' if mode.endswith('_simd') else 'sequential',
+                           metric, k, count, 1, 'none')
+        speedup = means[scalar_seq] / mean
+        thread_speedup = means[same_kernel_seq] / mean
+        simd_speedup = means[(scalar_mode, metric, k, count, threads, schedule)] / mean
         row = dict(zip(keys, key))
         row.update(n=len(times), mean_s=mean, median_s=statistics.median(times),
                    std_s=statistics.stdev(times) if len(times) > 1 else '',
                    min_s=min(times), max_s=max(times), accuracy_percent=group[0]['accuracy_percent'],
-                   speedup=speedup, efficiency_percent=100 * speedup / key[4])
+                   speedup=speedup, efficiency_percent=100 * thread_speedup / threads,
+                   thread_speedup=thread_speedup, simd_speedup=simd_speedup)
         summary.append(row)
     with (folder / 'summary.csv').open('w', newline='', encoding='utf-8') as f:
         writer = csv.DictWriter(f, fieldnames=list(summary[0]))
@@ -135,7 +152,7 @@ def write_summary(folder, rows):
         print(f"{row['metric']:9} k={row['k']:2} N={row['count']:5} {row['mode']:10} "
               f"p={row['threads_requested']:2} {row['schedule']:10} "
               f"mean={row['mean_s']:.4f}s speedup={row['speedup']:.3f}x "
-              f"eff={row['efficiency_percent']:.1f}%")
+              f"thread_eff={row['efficiency_percent']:.1f}% SIMD={row['simd_speedup']:.3f}x")
 
 
 def main():
@@ -148,8 +165,12 @@ def main():
         configs.append(('sequential', metric, k, count, 1, 'none'))
         configs.extend(('openmp', metric, k, count, p, s)
                        for s in args.schedules for p in args.threads)
+        if args.simd:
+            configs.append(('sequential_simd', metric, k, count, 1, 'none'))
+            configs.extend(('openmp_simd', metric, k, count, p, s)
+                           for s in args.schedules for p in args.threads)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
-    folder = args.output.resolve() / f'scalar_{stamp}'
+    folder = args.output.resolve() / f'{"simd" if args.simd else "scalar"}_{stamp}'
     (folder / 'logs').mkdir(parents=True, exist_ok=False)
     print(f'Results: {folder}', flush=True)
     metadata = {'arguments': vars(args).copy(), 'timestamp_utc': stamp, 'status': 'incomplete',
@@ -161,7 +182,9 @@ def main():
                 'compiler_default': capture(['g++', '--version'], env),
                 'make_version': capture(['make', '--version'], env),
                 'cpu_affinity': sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else None,
-                'dataset_sha256': {}, 'build_command': ['make', '-B', 'sequential', 'parallel'],
+                'dataset_sha256': {}, 'build_command': ['make', '-B', 'sequential', 'parallel'] +
+                    (['simd', 'parallel-simd'] if args.simd else []),
+                'speedup_definition': 'speedup: scalar sequential / current; thread_speedup: same kernel sequential / current; simd_speedup: same scalar configuration / current; efficiency_percent: 100 * thread_speedup / requested threads',
                 'timing': 'Classifier reported time; fresh process per run; 4 decimal places',
                 'thread_counts': 'Requested thread counts; not measured inside parallel region'}
     def save_metadata():
@@ -171,14 +194,14 @@ def main():
         for name in ('train-images-idx3-ubyte', 'train-labels-idx1-ubyte',
                      't10k-images-idx3-ubyte', 't10k-labels-idx1-ubyte'):
             metadata['dataset_sha256'][name] = sha256(ROOT / 'data' / 'mnist' / name)
-        print('Building both scalar variants...', flush=True)
+        print('Building selected variants...', flush=True)
         metadata['build'] = capture(metadata['build_command'], env)
         (folder / 'build.log').write_text(metadata['build']['output'] + '\n', encoding='utf-8')
         save_metadata()
         if metadata['build']['returncode'] != 0:
             raise RuntimeError('Build failed; see build.log')
         metadata['binary_sha256'] = {name: sha256(ROOT / 'build' / name)
-                                     for name in ('knn_sequential', 'knn_parallel')}
+                                     for name in sorted({BINARIES[c[0]] for c in configs})}
         save_metadata()
         rng = random.Random(args.seed)
         rows, expected = [], {}

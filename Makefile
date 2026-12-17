@@ -5,6 +5,9 @@ CXX = g++
 CXXFLAGS = -std=c++20 -O3 -march=native -Wall -Wextra
 SCALARFLAGS = -fno-tree-vectorize
 OMPFLAGS = -fopenmp
+SIMDFLAGS = -fopenmp-simd
+SIMD_ARCH_FLAGS ?=
+
 CLANG_FORMAT ?= clang-format
 PYTHON ?= python3
 BENCHMARK_ARGS ?=
@@ -53,14 +56,22 @@ KNN_TEST = $(BUILD_DIR)/test_knn
 PARALLEL_TEST = $(BUILD_DIR)/test_parallel
 KNN_TARGET = $(BUILD_DIR)/knn_sequential
 PARALLEL_TARGET = $(BUILD_DIR)/knn_parallel
+SIMD_TARGET = $(BUILD_DIR)/knn_simd
+PARALLEL_SIMD_TARGET = $(BUILD_DIR)/knn_parallel_simd
+SIMD_REFERENCE_TEST = $(BUILD_DIR)/test_simd_reference
+SIMD_TEST = $(BUILD_DIR)/test_simd
 
 BINARIES = $(OPENMP_TEST) $(DATASET_TEST) $(DISTANCE_TEST) \
-           $(KNN_TEST) $(PARALLEL_TEST) $(METRICS_TEST) $(KNN_TARGET) $(PARALLEL_TARGET)
+           $(KNN_TEST) $(PARALLEL_TEST) $(METRICS_TEST) $(KNN_TARGET) $(PARALLEL_TARGET) \
+           $(SIMD_TARGET) $(PARALLEL_SIMD_TARGET) $(SIMD_REFERENCE_TEST) $(SIMD_TEST)
 
 # Public build targets
-all: $(OPENMP_TEST) sequential parallel
+all: $(OPENMP_TEST) sequential parallel simd parallel-simd
 sequential: $(KNN_TARGET)
 parallel: $(PARALLEL_TARGET)
+simd: $(SIMD_TARGET)
+parallel-simd: $(PARALLEL_SIMD_TARGET)
+test-simd: $(SIMD_REFERENCE_TEST) $(SIMD_TEST)
 test-dataset: $(DATASET_TEST)
 test-distance: $(DISTANCE_TEST)
 test-metrics: $(METRICS_TEST)
@@ -73,6 +84,11 @@ $(DISTANCE_TEST) $(KNN_TEST) $(KNN_TARGET): private BUILD_FLAGS = $(SCALARFLAGS)
 $(PARALLEL_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS)
 $(PARALLEL_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) -DKNN_PARALLEL
 
+$(SIMD_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD
+$(PARALLEL_SIMD_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_PARALLEL -DKNN_SIMD
+$(SIMD_REFERENCE_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS)
+$(SIMD_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD
+
 # Source and header dependencies
 $(OPENMP_TEST): $(TEST_DIR)/test_openmp.cpp
 $(DATASET_TEST): $(TEST_DIR)/test_dataset.cpp $(DATASET_SRC) $(DATASET_HDR)
@@ -80,7 +96,9 @@ $(DISTANCE_TEST): $(TEST_DIR)/test_distance.cpp $(DISTANCE_SRC) $(DISTANCE_HDR)
 $(METRICS_TEST): $(TEST_DIR)/test_metrics.cpp $(METRICS_SRC) $(METRICS_HDR)
 $(KNN_TEST): $(TEST_DIR)/test_knn.cpp $(KNN_SOURCES) $(KNN_HEADERS)
 $(PARALLEL_TEST): $(TEST_DIR)/test_parallel.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
-$(KNN_TARGET) $(PARALLEL_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
+$(KNN_TARGET) $(PARALLEL_TARGET) $(SIMD_TARGET) $(PARALLEL_SIMD_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
+
+$(SIMD_REFERENCE_TEST) $(SIMD_TEST): $(TEST_DIR)/test_simd.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
 
 # Shared compilation and linking recipe
 $(BINARIES): Makefile | $(BUILD_DIR)
@@ -95,6 +113,12 @@ run-sequential: $(KNN_TARGET)
 
 run-parallel: $(PARALLEL_TARGET)
 	$(OMP_ENV) ./$(PARALLEL_TARGET) $(KNN_ARGS)
+
+run-simd: $(SIMD_TARGET)
+	./$(SIMD_TARGET) $(KNN_ARGS)
+
+run-parallel-simd: $(PARALLEL_SIMD_TARGET)
+	$(OMP_ENV) ./$(PARALLEL_SIMD_TARGET) $(KNN_ARGS)
 
 # Correctness tests
 run: $(OPENMP_TEST)
@@ -115,7 +139,19 @@ run-parallel-tests: $(PARALLEL_TEST)
 run-metrics-tests: $(METRICS_TEST)
 	./$(METRICS_TEST)
 
-test: run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests
+# Compare each predicted label against the scalar build, not only accuracy.
+run-simd-tests: test-simd
+	$(OMP_ENV) ./$(SIMD_REFERENCE_TEST) > $(BUILD_DIR)/scalar_predictions.txt
+	$(OMP_ENV) ./$(SIMD_TEST) > $(BUILD_DIR)/simd_predictions.txt
+	diff -u $(BUILD_DIR)/scalar_predictions.txt $(BUILD_DIR)/simd_predictions.txt
+	@echo "All scalar/SIMD distance and prediction tests passed."
+
+# Inspect the numerical kernels independently from the rest of the application.
+simd-report: | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -fopt-info-vec-optimized -S $(DISTANCE_SRC) -o $(BUILD_DIR)/distance_simd.s 2> $(BUILD_DIR)/simd_vectorization.txt
+	cat $(BUILD_DIR)/simd_vectorization.txt
+
+test: run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests
 
 # Dataset and formatting tools
 download:
@@ -145,24 +181,32 @@ rebuild:
 help:
 	@printf '%s\n' \
 	    'Build:' \
-	    '  make                       Build both classifiers and OpenMP smoke test' \
+	    '  make                       Build four classifiers and OpenMP smoke test' \
 	    '  make sequential            Build scalar sequential classifier' \
 	    '  make parallel              Build scalar OpenMP classifier' \
+	    '  make simd                  Build sequential SIMD classifier' \
+	    '  make parallel-simd         Build OpenMP + SIMD classifier' \
 	    'Run:' \
 	    '  make run-sequential K=5 METRIC=euclidean COUNT=1000' \
 	    '  make run-parallel THREADS=6 SCHEDULE=static COUNT=1000' \
+	    '  make run-simd COUNT=1000' \
+	    '  make run-parallel-simd THREADS=6 COUNT=1000' \
 	    'Tests:' \
 	    '  make test                  Run all correctness tests' \
+	    '  make run-simd-tests        Compare scalar and SIMD predictions' \
+	    '  make simd-report           Generate vectorization report and assembly' \
 	    '  make run-metrics-tests     Run accuracy unit tests' \
 	    '  make run-parallel-tests THREADS=12 SCHEDULE=dynamic,1' \
 	    'Tools:' \
 	    '  make download              Download MNIST' \
 	    '  make format                Format C++ files' \
 	    '  make format-check          Check formatting' \
-	    '  make benchmark             Run scalar performance benchmarks' \
+	    '  make benchmark             Run scalar benchmarks (BENCHMARK_ARGS=--simd includes SIMD)' \
 	    '  make clean                 Remove build artifacts' \
 	    '  make rebuild               Clean and rebuild default targets'
 
 .PHONY: all sequential parallel test test-dataset test-distance test-knn test-parallel \
         run run-sequential run-parallel run-dataset run-distance run-knn-tests \
         run-parallel-tests test-metrics run-metrics-tests download format format-check clean rebuild help benchmark
+
+.PHONY: simd parallel-simd test-simd run-simd run-parallel-simd run-simd-tests simd-report
