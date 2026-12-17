@@ -1,0 +1,2 @@
+src/distance.cpp:14:52: optimized: loop vectorized using 64 byte vectors
+src/distance.cpp:31:29: optimized: loop vectorized using 64 byte vectors

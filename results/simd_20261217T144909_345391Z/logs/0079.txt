@@ -1,0 +1,21 @@
+/home/christian/projects/Parallel-KNN/build/knn_parallel_simd 5 euclidean 1000
+('openmp_simd', 'euclidean', 5, 1000, 6, 'static')
+measurement 4
+
+STDOUT
+Loading MNIST...
+Mode: OpenMP
+Vectorization: SIMD
+Training samples: 60000
+Test samples: 1000
+Dimensions: 784
+k: 5
+Metric: euclidean
+
+Classifying...
+
+Correct predictions: 961 / 1000
+Accuracy: 96.1000%
+Execution time: 2.1182 s
+
+STDERR
