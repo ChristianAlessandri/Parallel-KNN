@@ -1,0 +1,27 @@
+/home/christian/projects/Parallel-KNN/build/knn_simd_norms_heap_block_soa 5 cosine 100
+('sequential_simd_norms_heap_block_soa', 'cosine', 5, 100, 1, 'none')
+measurement 2
+
+STDOUT
+Loading MNIST...
+Mode: sequential
+Vectorization: SIMD
+Norm cache: compiled
+Heap reuse: compiled
+Cache blocking: compiled
+Query block: 16
+Training block: 256
+Training layout: SoA
+Training samples: 60000
+Test samples: 100
+Dimensions: 784
+k: 5
+Metric: cosine
+
+Classifying...
+
+Correct predictions: 99 / 100
+Accuracy: 99.0000%
+Execution time: 0.7765 s
+
+STDERR
