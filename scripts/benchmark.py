@@ -23,6 +23,8 @@ BINARIES = {
     'openmp': 'knn_parallel',
     'sequential_simd': 'knn_simd',
     'openmp_simd': 'knn_parallel_simd',
+    'sequential_simd_norms': 'knn_simd_norms',
+    'openmp_simd_norms': 'knn_parallel_simd_norms',
 }
 
 
@@ -36,6 +38,7 @@ def positive(value):
 def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--simd', action='store_true', help='include both SIMD variants')
+    p.add_argument('--norms', action='store_true', help='include cached cosine norms variants (implies --simd)')
     p.add_argument('--counts', nargs='+', type=positive, default=[1000])
     p.add_argument('--k', nargs='+', type=positive, default=[5])
     p.add_argument('--metrics', nargs='+', choices=['euclidean', 'cosine'], default=['euclidean'])
@@ -48,6 +51,10 @@ def parse_args():
     p.add_argument('--proc-bind', choices=['close', 'spread'], default='spread')
     p.add_argument('--output', type=Path, default=ROOT / 'results')
     a = p.parse_args()
+    if a.norms:
+        a.simd = True
+        if a.metrics != ['cosine']:
+            p.error('--norms requires --metrics cosine')
     if a.warmups < 0 or max(a.counts) > 10000:
         p.error('warmups must be nonnegative and counts must be <= 10000')
     if any(not re.fullmatch(r'(static|dynamic|guided)(,[1-9][0-9]*)?', s) for s in a.schedules):
@@ -105,8 +112,10 @@ def run_one(config, phase, repetition, index, env, args, folder):
     elapsed = float(elapsed)
     expected_mode = 'OpenMP' if mode.startswith('openmp') else 'sequential'
     actual_simd = bool(re.search(r'^Vectorization: SIMD\s*$', r.stdout, re.MULTILINE))
+    actual_norms = bool(re.search(r'^Norm cache: compiled\s*$', r.stdout, re.MULTILINE))
     if (total != count or not 0 <= correct <= total or actual_mode != expected_mode
-            or actual_simd != mode.endswith('_simd')
+            or actual_simd != ('_simd' in mode)
+            or actual_norms != mode.endswith('_norms')
             or actual_metric != metric or int(actual_k) != k or not math.isfinite(elapsed)
             or elapsed <= 0):
         raise RuntimeError(f'Invalid measurement (try a larger count if time rounds to zero): {log}')
@@ -129,9 +138,10 @@ def write_summary(folder, rows):
         times = [r['time_s'] for r in group]
         mean = statistics.mean(times)
         mode, metric, k, count, threads, schedule = key
-        scalar_mode = mode.removesuffix('_simd')
+        reference_mode = mode.removesuffix('_norms')
+        scalar_mode = reference_mode.removesuffix('_simd')
         scalar_seq = ('sequential', metric, k, count, 1, 'none')
-        same_kernel_seq = ('sequential_simd' if mode.endswith('_simd') else 'sequential',
+        same_kernel_seq = (mode.replace('openmp', 'sequential', 1),
                            metric, k, count, 1, 'none')
         speedup = means[scalar_seq] / mean
         thread_speedup = means[same_kernel_seq] / mean
@@ -141,7 +151,9 @@ def write_summary(folder, rows):
                    std_s=statistics.stdev(times) if len(times) > 1 else '',
                    min_s=min(times), max_s=max(times), accuracy_percent=group[0]['accuracy_percent'],
                    speedup=speedup, efficiency_percent=100 * thread_speedup / threads,
-                   thread_speedup=thread_speedup, simd_speedup=simd_speedup)
+                   thread_speedup=thread_speedup, simd_speedup=simd_speedup,
+                   norms_speedup=means[(reference_mode, metric, k, count, threads, schedule)] / mean
+                   if '_simd' in mode else '')
         summary.append(row)
     with (folder / 'summary.csv').open('w', newline='', encoding='utf-8') as f:
         writer = csv.DictWriter(f, fieldnames=list(summary[0]))
@@ -169,8 +181,12 @@ def main():
             configs.append(('sequential_simd', metric, k, count, 1, 'none'))
             configs.extend(('openmp_simd', metric, k, count, p, s)
                            for s in args.schedules for p in args.threads)
+        if args.norms:
+            configs.append(('sequential_simd_norms', metric, k, count, 1, 'none'))
+            configs.extend(('openmp_simd_norms', metric, k, count, p, s)
+                           for s in args.schedules for p in args.threads)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
-    folder = args.output.resolve() / f'{"simd" if args.simd else "scalar"}_{stamp}'
+    folder = args.output.resolve() / f'{"norms" if args.norms else "simd" if args.simd else "scalar"}_{stamp}'
     (folder / 'logs').mkdir(parents=True, exist_ok=False)
     print(f'Results: {folder}', flush=True)
     metadata = {'arguments': vars(args).copy(), 'timestamp_utc': stamp, 'status': 'incomplete',
@@ -183,8 +199,9 @@ def main():
                 'make_version': capture(['make', '--version'], env),
                 'cpu_affinity': sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else None,
                 'dataset_sha256': {}, 'build_command': ['make', '-B', 'sequential', 'parallel'] +
-                    (['simd', 'parallel-simd'] if args.simd else []),
-                'speedup_definition': 'speedup: scalar sequential / current; thread_speedup: same kernel sequential / current; simd_speedup: same scalar configuration / current; efficiency_percent: 100 * thread_speedup / requested threads',
+                    (['simd', 'parallel-simd'] if args.simd else []) +
+                    (['simd-norms', 'parallel-simd-norms'] if args.norms else []),
+                'speedup_definition': 'speedup: scalar sequential / current; thread_speedup: same kernel sequential / current; simd_speedup: same scalar configuration / current (includes norm caching if enabled); norms_speedup: matching original SIMD / current (blank for scalar); efficiency_percent: 100 * thread_speedup / requested threads',
                 'timing': 'Classifier reported time; fresh process per run; 4 decimal places',
                 'thread_counts': 'Requested thread counts; not measured inside parallel region'}
     def save_metadata():

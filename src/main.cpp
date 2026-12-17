@@ -64,6 +64,10 @@ void printConfiguration(const Config& config, const Dataset& training) {
     std::cout << "Vectorization: SIMD\n";
 #endif
 
+#ifdef KNN_PRECOMPUTE_NORMS
+    std::cout << "Norm cache: compiled\n";
+#endif
+
     std::cout << "Training samples: " << training.size() << '\n'
               << "Test samples: " << config.count << '\n'
               << "Dimensions: " << training.dimensions() << '\n'

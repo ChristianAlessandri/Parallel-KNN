@@ -50,3 +50,40 @@ double cosineDistance(const float* a, const float* b, std::size_t dimensions) no
     // Clamp to compensate for floating-point roundoff.
     return 1.0 - std::clamp(similarity, -1.0, 1.0);
 }
+
+#ifdef KNN_PRECOMPUTE_NORMS
+// Compute the norm once per image, preserving the original double precision.
+double l2Norm(const float* a, std::size_t dimensions) noexcept {
+    double squared = 0.0;
+#ifdef KNN_SIMD
+#pragma omp simd reduction(+ : squared)
+#endif
+    for (std::size_t i = 0; i < dimensions; ++i) {
+        const double x = a[i];
+        squared += x * x;
+    }
+    return std::sqrt(squared);
+}
+
+double cosineDistanceWithNorms(
+    const float* a, const float* b, std::size_t dimensions, double normA, double normB) noexcept {
+    if (normA == 0.0 && normB == 0.0) {
+        return 0.0;
+    }
+    if (normA == 0.0 || normB == 0.0) {
+        return 1.0;
+    }
+
+    double dot = 0.0;
+#ifdef KNN_SIMD
+#pragma omp simd reduction(+ : dot)
+#endif
+    for (std::size_t i = 0; i < dimensions; ++i) {
+        const double x = a[i];
+        const double y = b[i];
+        dot += x * y;
+    }
+
+    return 1.0 - std::clamp(dot / (normA * normB), -1.0, 1.0);
+}
+#endif

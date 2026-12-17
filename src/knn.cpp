@@ -42,18 +42,50 @@ std::uint8_t majorityVote(const Dataset& training, const std::vector<Neighbor>& 
     return static_cast<std::uint8_t>(std::max_element(votes.begin(), votes.end()) - votes.begin());
 }
 
+#ifdef KNN_PRECOMPUTE_NORMS
+std::vector<double> prepareTrainingNorms(const Dataset& training, DistanceMetric metric) {
+    if (metric != DistanceMetric::Cosine) {
+        return {};
+    }
+    std::vector<double> norms(training.size());
+    for (std::size_t i = 0; i < training.size(); ++i) {
+        norms[i] = l2Norm(training.image(i), training.dimensions());
+    }
+    return norms;
+}
+
+std::uint8_t predictOne(const Dataset& training,
+                        const float* query,
+                        std::size_t k,
+                        DistanceFn distance,
+                        const std::vector<double>& trainingNorms) {
+#else
 std::uint8_t
 predictOne(const Dataset& training, const float* query, std::size_t k, DistanceFn distance) {
+#endif
     std::vector<Neighbor> heap;
     heap.reserve(k);
 
     const auto d = training.dimensions();
 
+#ifdef KNN_PRECOMPUTE_NORMS
+    const bool cached = !trainingNorms.empty();
+    const double queryNorm = cached ? l2Norm(query, d) : 0.0;
+#endif
+
     // Find the k nearest neighbors
     for (std::size_t i = 0; i < training.size(); ++i) {
 
         // pair compares distance first, then training index for deterministic ties.
+#ifdef KNN_PRECOMPUTE_NORMS
+        const double value =
+            cached
+                ? cosineDistanceWithNorms(query, training.image(i), d, queryNorm, trainingNorms[i])
+                : distance(query, training.image(i), d);
+        const Neighbor candidate{value, i};
+#else
         const Neighbor candidate{distance(query, training.image(i), d), i};
+#endif
 
         if (heap.size() < k) {
             heap.push_back(candidate);
@@ -113,11 +145,18 @@ std::vector<std::uint8_t> predictSequential(const Dataset& training,
                                             DistanceMetric metric,
                                             std::size_t count) {
     const auto distance = preparePrediction(training, testing, k, metric, count);
+#ifdef KNN_PRECOMPUTE_NORMS
+    const auto trainingNorms = prepareTrainingNorms(training, metric);
+#endif
 
     std::vector<std::uint8_t> predictions(count);
 
     for (std::size_t i = 0; i < count; ++i) {
+#ifdef KNN_PRECOMPUTE_NORMS
+        predictions[i] = predictOne(training, testing.image(i), k, distance, trainingNorms);
+#else
         predictions[i] = predictOne(training, testing.image(i), k, distance);
+#endif
     }
 
     return predictions;
@@ -131,17 +170,30 @@ std::vector<std::uint8_t> predictParallel(const Dataset& training,
                                           DistanceMetric metric,
                                           std::size_t count) {
     const auto distance = preparePrediction(training, testing, k, metric, count);
+#ifdef KNN_PRECOMPUTE_NORMS
+    const auto trainingNorms = prepareTrainingNorms(training, metric);
+#endif
 
     std::vector<std::uint8_t> predictions(count);
 
     // Capture exceptions inside the OpenMP region and rethrow after the join.
     std::exception_ptr failure;
 
+#ifdef KNN_PRECOMPUTE_NORMS
+#pragma omp parallel for default(none)                                                             \
+    shared(training, testing, k, count, distance, predictions, failure, trainingNorms)             \
+    schedule(runtime)
+#else
 #pragma omp parallel for default(none)                                                             \
     shared(training, testing, k, count, distance, predictions, failure) schedule(runtime)
+#endif
     for (std::size_t i = 0; i < count; ++i) {
         try {
+#ifdef KNN_PRECOMPUTE_NORMS
+            predictions[i] = predictOne(training, testing.image(i), k, distance, trainingNorms);
+#else
             predictions[i] = predictOne(training, testing.image(i), k, distance);
+#endif
         } catch (...) {
 #pragma omp critical(knn_prediction_error)
             {

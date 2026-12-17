@@ -47,6 +47,14 @@ void testDistances() {
             cosine = 1.0L;
         }
         expectNear(cosineDistance(a.data() + 1, b.data() + 1, n), cosine);
+#ifdef KNN_PRECOMPUTE_NORMS
+        expectNear(l2Norm(a.data() + 1, n), std::sqrt(normA));
+        expectNear(l2Norm(b.data() + 1, n), std::sqrt(normB));
+        expectNear(
+            cosineDistanceWithNorms(
+                a.data() + 1, b.data() + 1, n, l2Norm(a.data() + 1, n), l2Norm(b.data() + 1, n)),
+            cosine);
+#endif
     }
     const float zero[] = {0, 0};
     const float x[] = {1, 0};
@@ -55,6 +63,13 @@ void testDistances() {
     expectNear(cosineDistance(zero, x, 2), 1.0L);
     expectNear(cosineDistance(x, negative, 2), 2.0L);
     expectNear(cosineDistance(x, x, 2), 0.0L);
+#ifdef KNN_PRECOMPUTE_NORMS
+    expectNear(cosineDistanceWithNorms(zero, zero, 2, 0.0, 0.0), 0.0L);
+    expectNear(cosineDistanceWithNorms(zero, x, 2, 0.0, 1.0), 1.0L);
+    expectNear(cosineDistanceWithNorms(x, zero, 2, 1.0, 0.0), 1.0L);
+    expectNear(cosineDistanceWithNorms(x, negative, 2, 1.0, 1.0), 2.0L);
+    expectNear(cosineDistanceWithNorms(x, x, 2, 1.0, 1.0), 0.0L);
+#endif
 }
 
 void comparePredictions(const Dataset& training, const Dataset& testing, std::size_t count) {
@@ -81,6 +96,13 @@ void comparePredictions(const Dataset& training, const Dataset& testing, std::si
 int main() {
     try {
         testDistances();
+        const Dataset edgeTraining{
+            1,
+            2,
+            {0, 0, 1, 0, 2, 0, -1, 0, 0, 1, 0, -1, 1, 1, -1, -1, 1, -1, -1, 1},
+            {8, 3, 2, 4, 5, 6, 7, 0, 9, 1}};
+        const Dataset edgeTesting{1, 2, {0, 0, 1, 0, -1, 0, 0, 1}, {8, 3, 4, 5}};
+        comparePredictions(edgeTraining, edgeTesting, edgeTesting.size());
         const auto training =
             loadMNIST("data/mnist/train-images-idx3-ubyte", "data/mnist/train-labels-idx1-ubyte");
         const auto testing =
