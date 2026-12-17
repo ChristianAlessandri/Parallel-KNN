@@ -29,6 +29,8 @@ BINARIES = {
     'openmp_simd_norms_heap': 'knn_parallel_simd_norms_heap',
     'sequential_simd_norms_heap_block': 'knn_simd_norms_heap_block',
     'openmp_simd_norms_heap_block': 'knn_parallel_simd_norms_heap_block',
+    'sequential_simd_norms_heap_block_soa': 'knn_simd_norms_heap_block_soa',
+    'openmp_simd_norms_heap_block_soa': 'knn_parallel_simd_norms_heap_block_soa',
 }
 
 
@@ -45,7 +47,8 @@ def parse_args():
     p.add_argument('--norms', action='store_true', help='include cached cosine norms variants (implies --simd)')
     p.add_argument('--heap', action='store_true', help='include heap reuse variants (implies --norms and --simd; cosine)')
     p.add_argument('--blocking', action='store_true', help='include cache blocking (implies --heap)')
-    p.add_argument('--focused', action='store_true', help='with --blocking, compare only heap and blocked variants')
+    p.add_argument('--soa', action='store_true', help='include global SoA variants (implies --blocking)')
+    p.add_argument('--focused', action='store_true', help='with --soa compare AoS/SoA blocked variants; otherwise compare heap and blocked variants')
     p.add_argument('--query-block', type=positive, default=16)
     p.add_argument('--train-block', type=positive, default=256)
     p.add_argument('--counts', nargs='+', type=positive, default=[1000])
@@ -60,6 +63,8 @@ def parse_args():
     p.add_argument('--proc-bind', choices=['close', 'spread'], default='spread')
     p.add_argument('--output', type=Path, default=ROOT / 'results')
     a = p.parse_args()
+    if a.soa:
+        a.blocking = True
     if a.focused and not a.blocking:
         p.error('--focused requires --blocking')
     if a.blocking:
@@ -130,6 +135,7 @@ def run_one(config, phase, repetition, index, env, args, folder):
     actual_norms = bool(re.search(r'^Norm cache: compiled\s*$', r.stdout, re.MULTILINE))
     actual_heap = bool(re.search(r'^Heap reuse: compiled\s*$', r.stdout, re.MULTILINE))
     actual_block = bool(re.search(r'^Cache blocking: compiled\s*$', r.stdout, re.MULTILINE))
+    actual_soa = bool(re.search(r'^Training layout: SoA\s*$', r.stdout, re.MULTILINE))
     if actual_block:
         qb, = extract(r.stdout, r'^Query block: (\d+)\s*$')
         tb, = extract(r.stdout, r'^Training block: (\d+)\s*$')
@@ -139,7 +145,8 @@ def run_one(config, phase, repetition, index, env, args, folder):
             or actual_simd != ('_simd' in mode)
             or actual_norms != ('_norms' in mode)
             or actual_heap != ('_heap' in mode)
-            or actual_block != mode.endswith('_block')
+            or actual_block != ('_block' in mode)
+            or actual_soa != mode.endswith('_soa')
             or actual_metric != metric or int(actual_k) != k or not math.isfinite(elapsed)
             or elapsed <= 0):
         raise RuntimeError(f'Invalid measurement (try a larger count if time rounds to zero): {log}')
@@ -164,7 +171,8 @@ def write_summary(folder, rows):
         times = [r['time_s'] for r in group]
         mean = statistics.mean(times)
         mode, metric, k, count, threads, schedule = key
-        block_reference_mode = mode.removesuffix('_block')
+        soa_reference_mode = mode.removesuffix('_soa')
+        block_reference_mode = soa_reference_mode.removesuffix('_block')
         heap_reference_mode = block_reference_mode.removesuffix('_heap')
         reference_mode = heap_reference_mode.removesuffix('_norms')
         scalar_mode = reference_mode.removesuffix('_simd')
@@ -188,6 +196,8 @@ def write_summary(folder, rows):
                    if mode.endswith('_heap') else '',
                    block_speedup=ratio((block_reference_mode, metric, k, count, threads, schedule))
                    if mode.endswith('_block') else '',
+                   soa_speedup=ratio((soa_reference_mode, metric, k, count, threads, schedule))
+                   if mode.endswith('_soa') else '',
                    query_block=group[0]['query_block'], train_block=group[0]['train_block'])
         summary.append(row)
     with (folder / 'summary.csv').open('w', newline='', encoding='utf-8') as f:
@@ -199,11 +209,12 @@ def write_summary(folder, rows):
         total_speedup = f"{row['speedup']:.3f}x" if row['speedup'] != '' else 'n/a'
         simd_speedup = f"{row['simd_speedup']:.3f}x" if row['simd_speedup'] != '' else 'n/a'
         block_speedup = f"{row['block_speedup']:.3f}x" if row['block_speedup'] != '' else 'n/a'
+        soa_speedup = f"{row['soa_speedup']:.3f}x" if row['soa_speedup'] != '' else 'n/a'
         print(f"{row['metric']:9} k={row['k']:2} N={row['count']:5} {row['mode']:10} "
               f"p={row['threads_requested']:2} {row['schedule']:10} "
               f"mean={row['mean_s']:.4f}s speedup={total_speedup} "
               f"thread_eff={row['efficiency_percent']:.1f}% SIMD={simd_speedup} "
-              f"block_speedup={block_speedup}")
+              f"block_speedup={block_speedup} soa_speedup={soa_speedup}")
 
 
 def main():
@@ -232,10 +243,14 @@ def main():
             configs.append(('sequential_simd_norms_heap_block', metric, k, count, 1, 'none'))
             configs.extend(('openmp_simd_norms_heap_block', metric, k, count, p, s)
                            for s in args.schedules for p in args.threads)
+        if args.soa:
+            configs.append(('sequential_simd_norms_heap_block_soa', metric, k, count, 1, 'none'))
+            configs.extend(('openmp_simd_norms_heap_block_soa', metric, k, count, p, s)
+                           for s in args.schedules for p in args.threads)
     if args.focused:
-        configs = [c for c in configs if '_heap' in c[0]]
+        configs = [c for c in configs if ('_block' if args.soa else '_heap') in c[0]]
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
-    folder = args.output.resolve() / f'{"blocking" if args.blocking else "heap" if args.heap else "norms" if args.norms else "simd" if args.simd else "scalar"}_{stamp}'
+    folder = args.output.resolve() / f'{"soa" if args.soa else "blocking" if args.blocking else "heap" if args.heap else "norms" if args.norms else "simd" if args.simd else "scalar"}_{stamp}'
     (folder / 'logs').mkdir(parents=True, exist_ok=False)
     print(f'Results: {folder}', flush=True)
     metadata = {'arguments': vars(args).copy(), 'timestamp_utc': stamp, 'status': 'incomplete',
@@ -257,9 +272,12 @@ def main():
                 'timing': 'Classifier reported time; fresh process per run; 4 decimal places',
                 'thread_counts': 'Requested thread counts; not measured inside parallel region'}
     if args.focused:
-        metadata['build_command'] = ['make', '-B', 'simd-norms-heap', 'parallel-simd-norms-heap',
+        metadata['build_command'] = ['make', '-B'] + ([] if args.soa else ['simd-norms-heap', 'parallel-simd-norms-heap']) + [
                                      'simd-norms-heap-block', 'parallel-simd-norms-heap-block',
                                      f'QUERY_BLOCK={args.query_block}', f'TRAIN_BLOCK={args.train_block}']
+    if args.soa:
+        metadata['build_command'] += ['soa', 'parallel-soa']
+    metadata['speedup_definition'] += '; soa_speedup: matching blocked AoS / blocked SoA'
     metadata['speedup_definition'] += '; block_speedup: matching heap variant / blocked variant; absent reference = blank'
     def save_metadata():
         (folder / 'metadata.json').write_text(json.dumps(metadata, indent=2, default=str) + '\n', encoding='utf-8')

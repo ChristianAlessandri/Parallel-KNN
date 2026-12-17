@@ -74,12 +74,17 @@ BLOCK_TARGET = $(BUILD_DIR)/knn_simd_norms_heap_block
 PARALLEL_BLOCK_TARGET = $(BUILD_DIR)/knn_parallel_simd_norms_heap_block
 BLOCK_TEST = $(BUILD_DIR)/test_simd_norms_heap_block
 
+SOA_TARGET = $(BUILD_DIR)/knn_simd_norms_heap_block_soa
+PARALLEL_SOA_TARGET = $(BUILD_DIR)/knn_parallel_simd_norms_heap_block_soa
+SOA_TEST = $(BUILD_DIR)/test_simd_norms_heap_block_soa
+
 BINARIES = $(OPENMP_TEST) $(DATASET_TEST) $(DISTANCE_TEST) \
            $(KNN_TEST) $(PARALLEL_TEST) $(METRICS_TEST) $(KNN_TARGET) $(PARALLEL_TARGET) \
            $(SIMD_TARGET) $(PARALLEL_SIMD_TARGET) $(SIMD_REFERENCE_TEST) $(SIMD_TEST) \
            $(NORMS_TARGET) $(PARALLEL_NORMS_TARGET) $(NORMS_TEST) \
            $(HEAP_TARGET) $(PARALLEL_HEAP_TARGET) $(HEAP_TEST) \
-           $(BLOCK_TARGET) $(PARALLEL_BLOCK_TARGET) $(BLOCK_TEST)
+           $(BLOCK_TARGET) $(PARALLEL_BLOCK_TARGET) $(BLOCK_TEST) \
+           $(SOA_TARGET) $(PARALLEL_SOA_TARGET) $(SOA_TEST)
 
 # Public build targets
 all: $(OPENMP_TEST) sequential parallel simd parallel-simd
@@ -137,6 +142,13 @@ $(PARALLEL_BLOCK_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIM
 $(BLOCK_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS)
 $(BLOCK_TARGET) $(PARALLEL_BLOCK_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
 $(BLOCK_TEST): $(TEST_DIR)/test_simd.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
+
+# SoA uses the same blocking and cached norms as the AoS reference.
+$(SOA_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS) -DKNN_SOA
+$(PARALLEL_SOA_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_PARALLEL -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS) -DKNN_SOA
+$(SOA_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS) -DKNN_SOA
+$(SOA_TARGET) $(PARALLEL_SOA_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
+$(SOA_TEST): $(TEST_DIR)/test_simd.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
 
 # Shared compilation and linking recipe
 $(BINARIES): Makefile | $(BUILD_DIR)
@@ -213,7 +225,7 @@ simd-report: | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -fopt-info-vec-optimized -S $(DISTANCE_SRC) -o $(BUILD_DIR)/distance_simd.s 2> $(BUILD_DIR)/simd_vectorization.txt
 	cat $(BUILD_DIR)/simd_vectorization.txt
 
-test: run-block-tests run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests run-norms-tests run-heap-tests
+test: run-soa-tests run-block-tests run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests run-norms-tests run-heap-tests
 
 # Dataset and formatting tools
 download:
@@ -268,6 +280,9 @@ help:
 	    '  make run-block-tests       Compare blocked and unblocked predictions' \
 	    '  make simd-norms-heap-block parallel-simd-norms-heap-block  Build blocked variants' \
 	    '  make benchmark BENCHMARK_ARGS=--blocking  Compare blocking variants' \
+	    '  make soa parallel-soa      Build global SoA classifiers' \
+	    '  make run-soa-tests         Compare AoS and SoA predictions' \
+	    '  make soa-report            Inspect candidate-wise SIMD' \
 	    'Tools:' \
 	    '  make download              Download MNIST' \
 	    '  make format                Format C++ files' \
@@ -299,3 +314,20 @@ run-block-tests: $(HEAP_TEST) $(BLOCK_TEST)
 	diff -u $(BUILD_DIR)/block_reference_predictions.txt $(BUILD_DIR)/block_predictions.txt
 	@echo "All cache blocking prediction tests passed."
 .PHONY: simd-norms-heap-block parallel-simd-norms-heap-block run-simd-norms-heap-block run-parallel-simd-norms-heap-block run-block-tests
+
+# SoA experiments
+soa: $(SOA_TARGET)
+parallel-soa: $(PARALLEL_SOA_TARGET)
+run-soa: $(SOA_TARGET)
+	./$(SOA_TARGET) $(KNN_ARGS)
+run-parallel-soa: $(PARALLEL_SOA_TARGET)
+	$(OMP_ENV) ./$(PARALLEL_SOA_TARGET) $(KNN_ARGS)
+run-soa-tests: $(BLOCK_TEST) $(SOA_TEST)
+	$(OMP_ENV) ./$(BLOCK_TEST) > $(BUILD_DIR)/soa_reference_predictions.txt
+	$(OMP_ENV) ./$(SOA_TEST) > $(BUILD_DIR)/soa_predictions.txt
+	diff -u $(BUILD_DIR)/soa_reference_predictions.txt $(BUILD_DIR)/soa_predictions.txt
+	@echo "All AoS/SoA prediction tests passed."
+soa-report: | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS) -DKNN_SOA -fopt-info-vec-optimized -S $(SRC_DIR)/knn.cpp -o $(BUILD_DIR)/knn_soa.s 2> $(BUILD_DIR)/soa_vectorization.txt
+	cat $(BUILD_DIR)/soa_vectorization.txt
+.PHONY: soa parallel-soa run-soa run-parallel-soa run-soa-tests soa-report

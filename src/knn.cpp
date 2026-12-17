@@ -7,6 +7,10 @@
 #include <stdexcept>
 #include <utility>
 
+#if defined(KNN_SOA) && (!defined(KNN_BLOCKING) || !defined(KNN_SIMD))
+#error "SoA requires blocking and SIMD"
+#endif
+
 namespace {
 
 constexpr std::size_t NUM_CLASSES = 10;
@@ -133,9 +137,78 @@ static_assert(KNN_QUERY_BLOCK > 0 && KNN_TRAIN_BLOCK > 0);
 constexpr std::size_t QUERY_BLOCK = KNN_QUERY_BLOCK;
 constexpr std::size_t TRAIN_BLOCK = KNN_TRAIN_BLOCK;
 
+#ifdef KNN_SOA
+// Global feature-major storage. Tiled copy preserves locality during conversion.
+std::vector<float> transposeTraining(const Dataset& training) {
+    const auto n = training.size();
+    const auto d = training.dimensions();
+    std::vector<float> result(training.pixels.size());
+    constexpr std::size_t TILE = 32;
+    for (std::size_t i = 0; i < n; i += std::min(TILE, n - i)) {
+        const auto iEnd = i + std::min(TILE, n - i);
+        for (std::size_t f = 0; f < d; f += std::min(TILE, d - f)) {
+            const auto fEnd = f + std::min(TILE, d - f);
+            for (std::size_t feature = f; feature < fEnd; ++feature) {
+                for (std::size_t sample = i; sample < iEnd; ++sample) {
+                    result[feature * n + sample] = training.image(sample)[feature];
+                }
+            }
+        }
+    }
+    return result;
+}
+
+// SIMD lanes correspond to independent candidates, not image dimensions.
+void accumulateSoA(const float* query,
+                   const std::vector<float>& transposed,
+                   std::size_t n,
+                   std::size_t d,
+                   std::size_t begin,
+                   std::size_t length,
+                   bool cosine,
+                   std::vector<double>& sums) {
+    sums.resize(length);
+    std::fill(sums.begin(), sums.end(), 0.0);
+    auto* accum = sums.data();
+    if (cosine) {
+        for (std::size_t f = 0; f < d; ++f) {
+            const double x = query[f];
+            const float* values = transposed.data() + f * n + begin;
+#pragma omp simd
+            for (std::size_t j = 0; j < length; ++j) {
+                accum[j] += x * static_cast<double>(values[j]);
+            }
+        }
+    } else {
+        for (std::size_t f = 0; f < d; ++f) {
+            const double x = query[f];
+            const float* values = transposed.data() + f * n + begin;
+#pragma omp simd
+            for (std::size_t j = 0; j < length; ++j) {
+                const double diff = x - static_cast<double>(values[j]);
+                accum[j] += diff * diff;
+            }
+        }
+    }
+}
+
+double cosineFromDot(double dot, double normA, double normB) noexcept {
+    if (normA == 0.0 && normB == 0.0) {
+        return 0.0;
+    }
+    if (normA == 0.0 || normB == 0.0) {
+        return 1.0;
+    }
+    return 1.0 - std::clamp(dot / (normA * normB), -1.0, 1.0);
+}
+#endif
+
 struct QueryState {
     std::vector<Neighbor> heap;
     double norm = 0.0;
+#ifdef KNN_SOA
+    std::vector<double> sums;
+#endif
 };
 
 // One worker owns a batch of queries and its scratch space. Every heap survives
@@ -145,8 +218,11 @@ void predictBlock(const Dataset& training,
                   std::size_t first,
                   std::size_t count,
                   std::size_t k,
-                  DistanceFn distance,
+                  [[maybe_unused]] DistanceFn distance,
                   const std::vector<double>& trainingNorms,
+#ifdef KNN_SOA
+                  const std::vector<float>& trainingSoA,
+#endif
                   std::vector<QueryState>& scratch,
                   std::vector<std::uint8_t>& predictions) {
     const auto queries = std::min(QUERY_BLOCK, count - first);
@@ -169,11 +245,21 @@ void predictBlock(const Dataset& training,
             auto& state = scratch[q];
             auto& heap = state.heap;
             const auto* query = testing.image(first + q);
+#ifdef KNN_SOA
+            accumulateSoA(
+                query, trainingSoA, training.size(), d, begin, end - begin, cached, state.sums);
+#endif
             for (std::size_t i = begin; i < end; ++i) {
+#ifdef KNN_SOA
+                const double value =
+                    cached ? cosineFromDot(state.sums[i - begin], state.norm, trainingNorms[i])
+                           : state.sums[i - begin];
+#else
                 const double value =
                     cached ? cosineDistanceWithNorms(
                                  query, training.image(i), d, state.norm, trainingNorms[i])
                            : distance(query, training.image(i), d);
+#endif
                 const Neighbor candidate{value, i};
                 if (heap.size() < k) {
                     heap.push_back(candidate);
@@ -239,6 +325,9 @@ std::vector<std::uint8_t> predictSequential(const Dataset& training,
 
     std::vector<std::uint8_t> predictions(count);
 #ifdef KNN_BLOCKING
+#ifdef KNN_SOA
+    const auto trainingSoA = transposeTraining(training);
+#endif
     std::vector<QueryState> scratch;
     const auto batches = count / QUERY_BLOCK + (count % QUERY_BLOCK != 0);
     for (std::size_t batch = 0; batch < batches; ++batch) {
@@ -249,6 +338,9 @@ std::vector<std::uint8_t> predictSequential(const Dataset& training,
                      k,
                      distance,
                      trainingNorms,
+#ifdef KNN_SOA
+                     trainingSoA,
+#endif
                      scratch,
                      predictions);
     }
@@ -291,9 +383,24 @@ std::vector<std::uint8_t> predictParallel(const Dataset& training,
 
     std::vector<std::uint8_t> predictions(count);
 #ifdef KNN_BLOCKING
+#ifdef KNN_SOA
+    const auto trainingSoA = transposeTraining(training);
+#endif
     std::vector<QueryState> scratch;
     const auto batches = count / QUERY_BLOCK + (count % QUERY_BLOCK != 0);
     std::exception_ptr failure;
+#ifdef KNN_SOA
+#pragma omp parallel for default(none) shared(training,                                            \
+                                                  testing,                                         \
+                                                  k,                                               \
+                                                  count,                                           \
+                                                  distance,                                        \
+                                                  trainingNorms,                                   \
+                                                  trainingSoA,                                     \
+                                                  predictions,                                     \
+                                                  failure,                                         \
+                                                  batches) private(scratch) schedule(runtime)
+#else
 #pragma omp parallel for default(none) shared(training,                                            \
                                                   testing,                                         \
                                                   k,                                               \
@@ -303,6 +410,7 @@ std::vector<std::uint8_t> predictParallel(const Dataset& training,
                                                   predictions,                                     \
                                                   failure,                                         \
                                                   batches) private(scratch) schedule(runtime)
+#endif
     for (std::size_t batch = 0; batch < batches; ++batch) {
         try {
             predictBlock(training,
@@ -312,6 +420,9 @@ std::vector<std::uint8_t> predictParallel(const Dataset& training,
                          k,
                          distance,
                          trainingNorms,
+#ifdef KNN_SOA
+                         trainingSoA,
+#endif
                          scratch,
                          predictions);
         } catch (...) {

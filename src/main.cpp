@@ -78,6 +78,10 @@ void printConfiguration(const Config& config, const Dataset& training) {
               << "Training block: " << KNN_TRAIN_BLOCK << '\n';
 #endif
 
+#ifdef KNN_SOA
+    std::cout << "Training layout: SoA\n";
+#endif
+
     std::cout << "Training samples: " << training.size() << '\n'
               << "Test samples: " << config.count << '\n'
               << "Dimensions: " << training.dimensions() << '\n'
