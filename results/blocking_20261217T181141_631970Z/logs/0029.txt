@@ -1,0 +1,23 @@
+/home/christian/projects/Parallel-KNN/build/knn_parallel_simd_norms_heap 5 cosine 1000
+('openmp_simd_norms_heap', 'cosine', 5, 1000, 8, 'static')
+measurement 2
+
+STDOUT
+Loading MNIST...
+Mode: OpenMP
+Vectorization: SIMD
+Norm cache: compiled
+Heap reuse: compiled
+Training samples: 60000
+Test samples: 1000
+Dimensions: 784
+k: 5
+Metric: cosine
+
+Classifying...
+
+Correct predictions: 971 / 1000
+Accuracy: 97.1000%
+Execution time: 2.1805 s
+
+STDERR
