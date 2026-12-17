@@ -1,0 +1,20 @@
+/home/christian/projects/Parallel-KNN/build/knn_parallel 5 cosine 100
+('openmp', 'cosine', 5, 100, 6, 'static')
+measurement 2
+
+STDOUT
+Loading MNIST...
+Mode: OpenMP
+Training samples: 60000
+Test samples: 100
+Dimensions: 784
+k: 5
+Metric: cosine
+
+Classifying...
+
+Correct predictions: 99 / 100
+Accuracy: 99.0000%
+Execution time: 0.6873 s
+
+STDERR

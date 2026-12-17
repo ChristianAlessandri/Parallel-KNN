@@ -68,6 +68,10 @@ void printConfiguration(const Config& config, const Dataset& training) {
     std::cout << "Norm cache: compiled\n";
 #endif
 
+#ifdef KNN_REUSE_HEAP
+    std::cout << "Heap reuse: compiled\n";
+#endif
+
     std::cout << "Training samples: " << training.size() << '\n'
               << "Test samples: " << config.count << '\n'
               << "Dimensions: " << training.dimensions() << '\n'

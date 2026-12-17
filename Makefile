@@ -63,11 +63,15 @@ SIMD_TEST = $(BUILD_DIR)/test_simd
 NORMS_TARGET = $(BUILD_DIR)/knn_simd_norms
 PARALLEL_NORMS_TARGET = $(BUILD_DIR)/knn_parallel_simd_norms
 NORMS_TEST = $(BUILD_DIR)/test_simd_norms
+HEAP_TARGET = $(BUILD_DIR)/knn_simd_norms_heap
+PARALLEL_HEAP_TARGET = $(BUILD_DIR)/knn_parallel_simd_norms_heap
+HEAP_TEST = $(BUILD_DIR)/test_simd_norms_heap
 
 BINARIES = $(OPENMP_TEST) $(DATASET_TEST) $(DISTANCE_TEST) \
            $(KNN_TEST) $(PARALLEL_TEST) $(METRICS_TEST) $(KNN_TARGET) $(PARALLEL_TARGET) \
            $(SIMD_TARGET) $(PARALLEL_SIMD_TARGET) $(SIMD_REFERENCE_TEST) $(SIMD_TEST) \
-           $(NORMS_TARGET) $(PARALLEL_NORMS_TARGET) $(NORMS_TEST)
+           $(NORMS_TARGET) $(PARALLEL_NORMS_TARGET) $(NORMS_TEST) \
+           $(HEAP_TARGET) $(PARALLEL_HEAP_TARGET) $(HEAP_TEST)
 
 # Public build targets
 all: $(OPENMP_TEST) sequential parallel simd parallel-simd
@@ -79,6 +83,9 @@ test-simd: $(SIMD_REFERENCE_TEST) $(SIMD_TEST)
 simd-norms: $(NORMS_TARGET)
 parallel-simd-norms: $(PARALLEL_NORMS_TARGET)
 test-norms: $(SIMD_TEST) $(NORMS_TEST)
+simd-norms-heap: $(HEAP_TARGET)
+parallel-simd-norms-heap: $(PARALLEL_HEAP_TARGET)
+test-heap: $(NORMS_TEST) $(HEAP_TEST)
 test-dataset: $(DATASET_TEST)
 test-distance: $(DISTANCE_TEST)
 test-metrics: $(METRICS_TEST)
@@ -100,6 +107,10 @@ $(NORMS_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_F
 $(PARALLEL_NORMS_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_PARALLEL -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS
 $(NORMS_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS
 
+$(HEAP_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP
+$(PARALLEL_HEAP_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_PARALLEL -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP
+$(HEAP_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP
+
 # Source and header dependencies
 $(OPENMP_TEST): $(TEST_DIR)/test_openmp.cpp
 $(DATASET_TEST): $(TEST_DIR)/test_dataset.cpp $(DATASET_SRC) $(DATASET_HDR)
@@ -109,9 +120,9 @@ $(KNN_TEST): $(TEST_DIR)/test_knn.cpp $(KNN_SOURCES) $(KNN_HEADERS)
 $(PARALLEL_TEST): $(TEST_DIR)/test_parallel.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
 $(KNN_TARGET) $(PARALLEL_TARGET) $(SIMD_TARGET) $(PARALLEL_SIMD_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
 
-$(NORMS_TARGET) $(PARALLEL_NORMS_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
+$(NORMS_TARGET) $(PARALLEL_NORMS_TARGET) $(HEAP_TARGET) $(PARALLEL_HEAP_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
 
-$(SIMD_REFERENCE_TEST) $(SIMD_TEST) $(NORMS_TEST): $(TEST_DIR)/test_simd.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
+$(SIMD_REFERENCE_TEST) $(SIMD_TEST) $(NORMS_TEST) $(HEAP_TEST): $(TEST_DIR)/test_simd.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
 
 # Shared compilation and linking recipe
 $(BINARIES): Makefile | $(BUILD_DIR)
@@ -138,6 +149,12 @@ run-simd-norms: $(NORMS_TARGET)
 
 run-parallel-simd-norms: $(PARALLEL_NORMS_TARGET)
 	$(OMP_ENV) ./$(PARALLEL_NORMS_TARGET) $(KNN_ARGS)
+
+run-simd-norms-heap: $(HEAP_TARGET)
+	./$(HEAP_TARGET) $(KNN_ARGS)
+
+run-parallel-simd-norms-heap: $(PARALLEL_HEAP_TARGET)
+	$(OMP_ENV) ./$(PARALLEL_HEAP_TARGET) $(KNN_ARGS)
 
 # Correctness tests
 run: $(OPENMP_TEST)
@@ -171,12 +188,18 @@ run-norms-tests: test-norms
 	diff -u $(BUILD_DIR)/norms_reference_predictions.txt $(BUILD_DIR)/norms_predictions.txt
 	@echo "All cached-norm distance and prediction tests passed."
 
+run-heap-tests: test-heap
+	$(OMP_ENV) ./$(NORMS_TEST) > $(BUILD_DIR)/heap_reference_predictions.txt
+	$(OMP_ENV) ./$(HEAP_TEST) > $(BUILD_DIR)/heap_predictions.txt
+	diff -u $(BUILD_DIR)/heap_reference_predictions.txt $(BUILD_DIR)/heap_predictions.txt
+	@echo "All heap reuse prediction tests passed."
+
 # Inspect the numerical kernels independently from the rest of the application.
 simd-report: | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -fopt-info-vec-optimized -S $(DISTANCE_SRC) -o $(BUILD_DIR)/distance_simd.s 2> $(BUILD_DIR)/simd_vectorization.txt
 	cat $(BUILD_DIR)/simd_vectorization.txt
 
-test: run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests run-norms-tests
+test: run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests run-norms-tests run-heap-tests
 
 # Dataset and formatting tools
 download:
@@ -213,6 +236,8 @@ help:
 	    '  make parallel-simd         Build OpenMP + SIMD classifier' \
 	    '  make simd-norms            Build cached cosine norms + SIMD' \
 	    '  make parallel-simd-norms   Build cached cosine norms + OpenMP + SIMD' \
+	    '  make simd-norms-heap       Build SIMD + norms + heap reuse' \
+	    '  make parallel-simd-norms-heap  Build OpenMP + SIMD + norms + heap reuse' \
 	    'Run:' \
 	    '  make run-sequential K=5 METRIC=euclidean COUNT=1000' \
 	    '  make run-parallel THREADS=6 SCHEDULE=static COUNT=1000' \
@@ -225,6 +250,7 @@ help:
 	    '  make run-metrics-tests     Run accuracy unit tests' \
 	    '  make run-parallel-tests THREADS=12 SCHEDULE=dynamic,1' \
 	    '  make run-norms-tests       Compare cached and original SIMD predictions' \
+	    '  make run-heap-tests        Compare per-query and reused heap predictions' \
 	    'Tools:' \
 	    '  make download              Download MNIST' \
 	    '  make format                Format C++ files' \
@@ -240,3 +266,5 @@ help:
 .PHONY: simd parallel-simd test-simd run-simd run-parallel-simd run-simd-tests simd-report
 
 .PHONY: simd-norms parallel-simd-norms test-norms run-norms-tests run-simd-norms run-parallel-simd-norms
+
+.PHONY: simd-norms-heap parallel-simd-norms-heap test-heap run-heap-tests run-simd-norms-heap run-parallel-simd-norms-heap

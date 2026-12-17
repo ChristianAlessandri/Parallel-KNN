@@ -54,16 +54,27 @@ std::vector<double> prepareTrainingNorms(const Dataset& training, DistanceMetric
     return norms;
 }
 
+#endif
+
 std::uint8_t predictOne(const Dataset& training,
                         const float* query,
                         std::size_t k,
-                        DistanceFn distance,
-                        const std::vector<double>& trainingNorms) {
-#else
-std::uint8_t
-predictOne(const Dataset& training, const float* query, std::size_t k, DistanceFn distance) {
+                        DistanceFn distance
+#ifdef KNN_PRECOMPUTE_NORMS
+                        ,
+                        const std::vector<double>& trainingNorms
 #endif
+#ifdef KNN_REUSE_HEAP
+                        ,
+                        std::vector<Neighbor>& heap
+#endif
+) {
+#ifdef KNN_REUSE_HEAP
+    // clear() preserves capacity; reserve() allocates only when capacity is insufficient.
+    heap.clear();
+#else
     std::vector<Neighbor> heap;
+#endif
     heap.reserve(k);
 
     const auto d = training.dimensions();
@@ -150,13 +161,24 @@ std::vector<std::uint8_t> predictSequential(const Dataset& training,
 #endif
 
     std::vector<std::uint8_t> predictions(count);
+#ifdef KNN_REUSE_HEAP
+    std::vector<Neighbor> heap;
+#endif
 
     for (std::size_t i = 0; i < count; ++i) {
+        predictions[i] = predictOne(training,
+                                    testing.image(i),
+                                    k,
+                                    distance
 #ifdef KNN_PRECOMPUTE_NORMS
-        predictions[i] = predictOne(training, testing.image(i), k, distance, trainingNorms);
-#else
-        predictions[i] = predictOne(training, testing.image(i), k, distance);
+                                    ,
+                                    trainingNorms
 #endif
+#ifdef KNN_REUSE_HEAP
+                                    ,
+                                    heap
+#endif
+        );
     }
 
     return predictions;
@@ -175,13 +197,24 @@ std::vector<std::uint8_t> predictParallel(const Dataset& training,
 #endif
 
     std::vector<std::uint8_t> predictions(count);
+#ifdef KNN_REUSE_HEAP
+    std::vector<Neighbor> heap;
+#endif
 
     // Capture exceptions inside the OpenMP region and rethrow after the join.
     std::exception_ptr failure;
 
-#ifdef KNN_PRECOMPUTE_NORMS
+#if defined(KNN_PRECOMPUTE_NORMS) && defined(KNN_REUSE_HEAP)
+#pragma omp parallel for default(none) shared(                                                     \
+        training, testing, k, count, distance, predictions, failure, trainingNorms) private(heap)  \
+    schedule(runtime)
+#elif defined(KNN_PRECOMPUTE_NORMS)
 #pragma omp parallel for default(none)                                                             \
     shared(training, testing, k, count, distance, predictions, failure, trainingNorms)             \
+    schedule(runtime)
+#elif defined(KNN_REUSE_HEAP)
+#pragma omp parallel for default(none)                                                             \
+    shared(training, testing, k, count, distance, predictions, failure) private(heap)              \
     schedule(runtime)
 #else
 #pragma omp parallel for default(none)                                                             \
@@ -189,11 +222,19 @@ std::vector<std::uint8_t> predictParallel(const Dataset& training,
 #endif
     for (std::size_t i = 0; i < count; ++i) {
         try {
+            predictions[i] = predictOne(training,
+                                        testing.image(i),
+                                        k,
+                                        distance
 #ifdef KNN_PRECOMPUTE_NORMS
-            predictions[i] = predictOne(training, testing.image(i), k, distance, trainingNorms);
-#else
-            predictions[i] = predictOne(training, testing.image(i), k, distance);
+                                        ,
+                                        trainingNorms
 #endif
+#ifdef KNN_REUSE_HEAP
+                                        ,
+                                        heap
+#endif
+            );
         } catch (...) {
 #pragma omp critical(knn_prediction_error)
             {

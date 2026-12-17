@@ -25,6 +25,8 @@ BINARIES = {
     'openmp_simd': 'knn_parallel_simd',
     'sequential_simd_norms': 'knn_simd_norms',
     'openmp_simd_norms': 'knn_parallel_simd_norms',
+    'sequential_simd_norms_heap': 'knn_simd_norms_heap',
+    'openmp_simd_norms_heap': 'knn_parallel_simd_norms_heap',
 }
 
 
@@ -39,6 +41,7 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--simd', action='store_true', help='include both SIMD variants')
     p.add_argument('--norms', action='store_true', help='include cached cosine norms variants (implies --simd)')
+    p.add_argument('--heap', action='store_true', help='include heap reuse variants (implies --norms and --simd; cosine)')
     p.add_argument('--counts', nargs='+', type=positive, default=[1000])
     p.add_argument('--k', nargs='+', type=positive, default=[5])
     p.add_argument('--metrics', nargs='+', choices=['euclidean', 'cosine'], default=['euclidean'])
@@ -51,6 +54,8 @@ def parse_args():
     p.add_argument('--proc-bind', choices=['close', 'spread'], default='spread')
     p.add_argument('--output', type=Path, default=ROOT / 'results')
     a = p.parse_args()
+    if a.heap:
+        a.norms = True
     if a.norms:
         a.simd = True
         if a.metrics != ['cosine']:
@@ -113,9 +118,11 @@ def run_one(config, phase, repetition, index, env, args, folder):
     expected_mode = 'OpenMP' if mode.startswith('openmp') else 'sequential'
     actual_simd = bool(re.search(r'^Vectorization: SIMD\s*$', r.stdout, re.MULTILINE))
     actual_norms = bool(re.search(r'^Norm cache: compiled\s*$', r.stdout, re.MULTILINE))
+    actual_heap = bool(re.search(r'^Heap reuse: compiled\s*$', r.stdout, re.MULTILINE))
     if (total != count or not 0 <= correct <= total or actual_mode != expected_mode
             or actual_simd != ('_simd' in mode)
-            or actual_norms != mode.endswith('_norms')
+            or actual_norms != ('_norms' in mode)
+            or actual_heap != mode.endswith('_heap')
             or actual_metric != metric or int(actual_k) != k or not math.isfinite(elapsed)
             or elapsed <= 0):
         raise RuntimeError(f'Invalid measurement (try a larger count if time rounds to zero): {log}')
@@ -138,7 +145,8 @@ def write_summary(folder, rows):
         times = [r['time_s'] for r in group]
         mean = statistics.mean(times)
         mode, metric, k, count, threads, schedule = key
-        reference_mode = mode.removesuffix('_norms')
+        heap_reference_mode = mode.removesuffix('_heap')
+        reference_mode = heap_reference_mode.removesuffix('_norms')
         scalar_mode = reference_mode.removesuffix('_simd')
         scalar_seq = ('sequential', metric, k, count, 1, 'none')
         same_kernel_seq = (mode.replace('openmp', 'sequential', 1),
@@ -153,7 +161,9 @@ def write_summary(folder, rows):
                    speedup=speedup, efficiency_percent=100 * thread_speedup / threads,
                    thread_speedup=thread_speedup, simd_speedup=simd_speedup,
                    norms_speedup=means[(reference_mode, metric, k, count, threads, schedule)] / mean
-                   if '_simd' in mode else '')
+                   if '_simd' in mode else '',
+                   heap_speedup=means[(heap_reference_mode, metric, k, count, threads, schedule)] / mean
+                   if mode.endswith('_heap') else '')
         summary.append(row)
     with (folder / 'summary.csv').open('w', newline='', encoding='utf-8') as f:
         writer = csv.DictWriter(f, fieldnames=list(summary[0]))
@@ -185,8 +195,12 @@ def main():
             configs.append(('sequential_simd_norms', metric, k, count, 1, 'none'))
             configs.extend(('openmp_simd_norms', metric, k, count, p, s)
                            for s in args.schedules for p in args.threads)
+        if args.heap:
+            configs.append(('sequential_simd_norms_heap', metric, k, count, 1, 'none'))
+            configs.extend(('openmp_simd_norms_heap', metric, k, count, p, s)
+                           for s in args.schedules for p in args.threads)
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
-    folder = args.output.resolve() / f'{"norms" if args.norms else "simd" if args.simd else "scalar"}_{stamp}'
+    folder = args.output.resolve() / f'{"heap" if args.heap else "norms" if args.norms else "simd" if args.simd else "scalar"}_{stamp}'
     (folder / 'logs').mkdir(parents=True, exist_ok=False)
     print(f'Results: {folder}', flush=True)
     metadata = {'arguments': vars(args).copy(), 'timestamp_utc': stamp, 'status': 'incomplete',
@@ -200,8 +214,9 @@ def main():
                 'cpu_affinity': sorted(os.sched_getaffinity(0)) if hasattr(os, 'sched_getaffinity') else None,
                 'dataset_sha256': {}, 'build_command': ['make', '-B', 'sequential', 'parallel'] +
                     (['simd', 'parallel-simd'] if args.simd else []) +
-                    (['simd-norms', 'parallel-simd-norms'] if args.norms else []),
-                'speedup_definition': 'speedup: scalar sequential / current; thread_speedup: same kernel sequential / current; simd_speedup: same scalar configuration / current (includes norm caching if enabled); norms_speedup: matching original SIMD / current (blank for scalar); efficiency_percent: 100 * thread_speedup / requested threads',
+                    (['simd-norms', 'parallel-simd-norms'] if args.norms else []) +
+                    (['simd-norms-heap', 'parallel-simd-norms-heap'] if args.heap else []),
+                'speedup_definition': 'speedup: scalar sequential / current; thread_speedup: same kernel sequential / current; simd_speedup: same scalar configuration / current (includes norm caching if enabled); norms_speedup: matching original SIMD / current (blank for scalar); heap_speedup: matching norms variant / heap reuse variant; efficiency_percent: 100 * thread_speedup / requested threads',
                 'timing': 'Classifier reported time; fresh process per run; 4 decimal places',
                 'thread_counts': 'Requested thread counts; not measured inside parallel region'}
     def save_metadata():

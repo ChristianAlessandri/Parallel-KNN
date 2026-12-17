@@ -1,0 +1,20 @@
+/home/christian/projects/Parallel-KNN/build/knn_sequential 5 cosine 1000
+('sequential', 'cosine', 5, 1000, 1, 'none')
+measurement 2
+
+STDOUT
+Loading MNIST...
+Mode: sequential
+Training samples: 60000
+Test samples: 1000
+Dimensions: 784
+k: 5
+Metric: cosine
+
+Classifying...
+
+Correct predictions: 971 / 1000
+Accuracy: 97.1000%
+Execution time: 41.9115 s
+
+STDERR
