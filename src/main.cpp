@@ -72,6 +72,12 @@ void printConfiguration(const Config& config, const Dataset& training) {
     std::cout << "Heap reuse: compiled\n";
 #endif
 
+#ifdef KNN_BLOCKING
+    std::cout << "Cache blocking: compiled\n"
+              << "Query block: " << KNN_QUERY_BLOCK << '\n'
+              << "Training block: " << KNN_TRAIN_BLOCK << '\n';
+#endif
+
     std::cout << "Training samples: " << training.size() << '\n'
               << "Test samples: " << config.count << '\n'
               << "Dimensions: " << training.dimensions() << '\n'

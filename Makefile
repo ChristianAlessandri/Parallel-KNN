@@ -7,6 +7,9 @@ SCALARFLAGS = -fno-tree-vectorize
 OMPFLAGS = -fopenmp
 SIMDFLAGS = -fopenmp-simd
 SIMD_ARCH_FLAGS ?=
+QUERY_BLOCK ?= 16
+TRAIN_BLOCK ?= 256
+BLOCK_FLAGS = -DKNN_BLOCKING -DKNN_QUERY_BLOCK=$(QUERY_BLOCK) -DKNN_TRAIN_BLOCK=$(TRAIN_BLOCK)
 
 CLANG_FORMAT ?= clang-format
 PYTHON ?= python3
@@ -67,11 +70,16 @@ HEAP_TARGET = $(BUILD_DIR)/knn_simd_norms_heap
 PARALLEL_HEAP_TARGET = $(BUILD_DIR)/knn_parallel_simd_norms_heap
 HEAP_TEST = $(BUILD_DIR)/test_simd_norms_heap
 
+BLOCK_TARGET = $(BUILD_DIR)/knn_simd_norms_heap_block
+PARALLEL_BLOCK_TARGET = $(BUILD_DIR)/knn_parallel_simd_norms_heap_block
+BLOCK_TEST = $(BUILD_DIR)/test_simd_norms_heap_block
+
 BINARIES = $(OPENMP_TEST) $(DATASET_TEST) $(DISTANCE_TEST) \
            $(KNN_TEST) $(PARALLEL_TEST) $(METRICS_TEST) $(KNN_TARGET) $(PARALLEL_TARGET) \
            $(SIMD_TARGET) $(PARALLEL_SIMD_TARGET) $(SIMD_REFERENCE_TEST) $(SIMD_TEST) \
            $(NORMS_TARGET) $(PARALLEL_NORMS_TARGET) $(NORMS_TEST) \
-           $(HEAP_TARGET) $(PARALLEL_HEAP_TARGET) $(HEAP_TEST)
+           $(HEAP_TARGET) $(PARALLEL_HEAP_TARGET) $(HEAP_TEST) \
+           $(BLOCK_TARGET) $(PARALLEL_BLOCK_TARGET) $(BLOCK_TEST)
 
 # Public build targets
 all: $(OPENMP_TEST) sequential parallel simd parallel-simd
@@ -123,6 +131,12 @@ $(KNN_TARGET) $(PARALLEL_TARGET) $(SIMD_TARGET) $(PARALLEL_SIMD_TARGET): $(APP_S
 $(NORMS_TARGET) $(PARALLEL_NORMS_TARGET) $(HEAP_TARGET) $(PARALLEL_HEAP_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
 
 $(SIMD_REFERENCE_TEST) $(SIMD_TEST) $(NORMS_TEST) $(HEAP_TEST): $(TEST_DIR)/test_simd.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
+
+$(BLOCK_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS)
+$(PARALLEL_BLOCK_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_PARALLEL -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS)
+$(BLOCK_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS)
+$(BLOCK_TARGET) $(PARALLEL_BLOCK_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
+$(BLOCK_TEST): $(TEST_DIR)/test_simd.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
 
 # Shared compilation and linking recipe
 $(BINARIES): Makefile | $(BUILD_DIR)
@@ -199,7 +213,7 @@ simd-report: | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -fopt-info-vec-optimized -S $(DISTANCE_SRC) -o $(BUILD_DIR)/distance_simd.s 2> $(BUILD_DIR)/simd_vectorization.txt
 	cat $(BUILD_DIR)/simd_vectorization.txt
 
-test: run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests run-norms-tests run-heap-tests
+test: run-block-tests run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests run-norms-tests run-heap-tests
 
 # Dataset and formatting tools
 download:
@@ -251,6 +265,9 @@ help:
 	    '  make run-parallel-tests THREADS=12 SCHEDULE=dynamic,1' \
 	    '  make run-norms-tests       Compare cached and original SIMD predictions' \
 	    '  make run-heap-tests        Compare per-query and reused heap predictions' \
+	    '  make run-block-tests       Compare blocked and unblocked predictions' \
+	    '  make simd-norms-heap-block parallel-simd-norms-heap-block  Build blocked variants' \
+	    '  make benchmark BENCHMARK_ARGS=--blocking  Compare blocking variants' \
 	    'Tools:' \
 	    '  make download              Download MNIST' \
 	    '  make format                Format C++ files' \
@@ -268,3 +285,17 @@ help:
 .PHONY: simd-norms parallel-simd-norms test-norms run-norms-tests run-simd-norms run-parallel-simd-norms
 
 .PHONY: simd-norms-heap parallel-simd-norms-heap test-heap run-heap-tests run-simd-norms-heap run-parallel-simd-norms-heap
+
+# Cache-blocked variants (override QUERY_BLOCK and TRAIN_BLOCK with make -B).
+simd-norms-heap-block: $(BLOCK_TARGET)
+parallel-simd-norms-heap-block: $(PARALLEL_BLOCK_TARGET)
+run-simd-norms-heap-block: $(BLOCK_TARGET)
+	./$(BLOCK_TARGET) $(KNN_ARGS)
+run-parallel-simd-norms-heap-block: $(PARALLEL_BLOCK_TARGET)
+	$(OMP_ENV) ./$(PARALLEL_BLOCK_TARGET) $(KNN_ARGS)
+run-block-tests: $(HEAP_TEST) $(BLOCK_TEST)
+	$(OMP_ENV) ./$(HEAP_TEST) > $(BUILD_DIR)/block_reference_predictions.txt
+	$(OMP_ENV) ./$(BLOCK_TEST) > $(BUILD_DIR)/block_predictions.txt
+	diff -u $(BUILD_DIR)/block_reference_predictions.txt $(BUILD_DIR)/block_predictions.txt
+	@echo "All cache blocking prediction tests passed."
+.PHONY: simd-norms-heap-block parallel-simd-norms-heap-block run-simd-norms-heap-block run-parallel-simd-norms-heap-block run-block-tests

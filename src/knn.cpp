@@ -56,6 +56,7 @@ std::vector<double> prepareTrainingNorms(const Dataset& training, DistanceMetric
 
 #endif
 
+#ifndef KNN_BLOCKING
 std::uint8_t predictOne(const Dataset& training,
                         const float* query,
                         std::size_t k,
@@ -116,6 +117,82 @@ std::uint8_t predictOne(const Dataset& training,
     return majorityVote(training, heap);
 }
 
+#endif
+
+#ifdef KNN_BLOCKING
+#if !defined(KNN_PRECOMPUTE_NORMS) || !defined(KNN_REUSE_HEAP)
+#error "Blocking requires cached norms and heap reuse"
+#endif
+#ifndef KNN_QUERY_BLOCK
+#define KNN_QUERY_BLOCK 16
+#endif
+#ifndef KNN_TRAIN_BLOCK
+#define KNN_TRAIN_BLOCK 256
+#endif
+static_assert(KNN_QUERY_BLOCK > 0 && KNN_TRAIN_BLOCK > 0);
+constexpr std::size_t QUERY_BLOCK = KNN_QUERY_BLOCK;
+constexpr std::size_t TRAIN_BLOCK = KNN_TRAIN_BLOCK;
+
+struct QueryState {
+    std::vector<Neighbor> heap;
+    double norm = 0.0;
+};
+
+// One worker owns a batch of queries and its scratch space. Every heap survives
+// all training tiles; the original training index remains the tie breaker.
+void predictBlock(const Dataset& training,
+                  const Dataset& testing,
+                  std::size_t first,
+                  std::size_t count,
+                  std::size_t k,
+                  DistanceFn distance,
+                  const std::vector<double>& trainingNorms,
+                  std::vector<QueryState>& scratch,
+                  std::vector<std::uint8_t>& predictions) {
+    const auto queries = std::min(QUERY_BLOCK, count - first);
+    const auto d = training.dimensions();
+    const bool cached = !trainingNorms.empty();
+    // Never shrink scratch: preserve heap capacities across batches.
+    if (scratch.size() < queries) {
+        scratch.resize(queries);
+    }
+    for (std::size_t q = 0; q < queries; ++q) {
+        auto& state = scratch[q];
+        state.heap.clear();
+        state.heap.reserve(k);
+        state.norm = cached ? l2Norm(testing.image(first + q), d) : 0.0;
+    }
+
+    for (std::size_t begin = 0; begin < training.size();) {
+        const auto end = begin + std::min(TRAIN_BLOCK, training.size() - begin);
+        for (std::size_t q = 0; q < queries; ++q) {
+            auto& state = scratch[q];
+            auto& heap = state.heap;
+            const auto* query = testing.image(first + q);
+            for (std::size_t i = begin; i < end; ++i) {
+                const double value =
+                    cached ? cosineDistanceWithNorms(
+                                 query, training.image(i), d, state.norm, trainingNorms[i])
+                           : distance(query, training.image(i), d);
+                const Neighbor candidate{value, i};
+                if (heap.size() < k) {
+                    heap.push_back(candidate);
+                    std::push_heap(heap.begin(), heap.end());
+                } else if (candidate < heap.front()) {
+                    std::pop_heap(heap.begin(), heap.end());
+                    heap.back() = candidate;
+                    std::push_heap(heap.begin(), heap.end());
+                }
+            }
+        }
+        begin = end;
+    }
+    for (std::size_t q = 0; q < queries; ++q) {
+        predictions[first + q] = majorityVote(training, scratch[q].heap);
+    }
+}
+#endif
+
 DistanceFn preparePrediction(const Dataset& training,
                              const Dataset& testing,
                              std::size_t k,
@@ -161,6 +238,21 @@ std::vector<std::uint8_t> predictSequential(const Dataset& training,
 #endif
 
     std::vector<std::uint8_t> predictions(count);
+#ifdef KNN_BLOCKING
+    std::vector<QueryState> scratch;
+    const auto batches = count / QUERY_BLOCK + (count % QUERY_BLOCK != 0);
+    for (std::size_t batch = 0; batch < batches; ++batch) {
+        predictBlock(training,
+                     testing,
+                     batch * QUERY_BLOCK,
+                     count,
+                     k,
+                     distance,
+                     trainingNorms,
+                     scratch,
+                     predictions);
+    }
+#else
 #ifdef KNN_REUSE_HEAP
     std::vector<Neighbor> heap;
 #endif
@@ -181,6 +273,7 @@ std::vector<std::uint8_t> predictSequential(const Dataset& training,
         );
     }
 
+#endif
     return predictions;
 }
 
@@ -197,6 +290,40 @@ std::vector<std::uint8_t> predictParallel(const Dataset& training,
 #endif
 
     std::vector<std::uint8_t> predictions(count);
+#ifdef KNN_BLOCKING
+    std::vector<QueryState> scratch;
+    const auto batches = count / QUERY_BLOCK + (count % QUERY_BLOCK != 0);
+    std::exception_ptr failure;
+#pragma omp parallel for default(none) shared(training,                                            \
+                                                  testing,                                         \
+                                                  k,                                               \
+                                                  count,                                           \
+                                                  distance,                                        \
+                                                  trainingNorms,                                   \
+                                                  predictions,                                     \
+                                                  failure,                                         \
+                                                  batches) private(scratch) schedule(runtime)
+    for (std::size_t batch = 0; batch < batches; ++batch) {
+        try {
+            predictBlock(training,
+                         testing,
+                         batch * QUERY_BLOCK,
+                         count,
+                         k,
+                         distance,
+                         trainingNorms,
+                         scratch,
+                         predictions);
+        } catch (...) {
+#pragma omp critical(knn_prediction_error)
+            {
+                if (!failure) {
+                    failure = std::current_exception();
+                }
+            }
+        }
+    }
+#else
 #ifdef KNN_REUSE_HEAP
     std::vector<Neighbor> heap;
 #endif
@@ -245,6 +372,7 @@ std::vector<std::uint8_t> predictParallel(const Dataset& training,
         }
     }
 
+#endif
     if (failure) {
         std::rethrow_exception(failure);
     }

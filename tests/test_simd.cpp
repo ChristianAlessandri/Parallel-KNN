@@ -72,9 +72,12 @@ void testDistances() {
 #endif
 }
 
-void comparePredictions(const Dataset& training, const Dataset& testing, std::size_t count) {
+void comparePredictions(const Dataset& training,
+                        const Dataset& testing,
+                        std::size_t count,
+                        std::size_t largeK = 10) {
     for (const auto metric : {DistanceMetric::Euclidean, DistanceMetric::Cosine}) {
-        for (const std::size_t k : {1, 5, 10}) {
+        for (const std::size_t k : {std::size_t{1}, std::size_t{5}, largeK}) {
             const auto sequential = predictSequential(training, testing, k, metric, count);
             const auto parallel = predictParallel(training, testing, k, metric, count);
             if (sequential != parallel) {
@@ -103,6 +106,21 @@ int main() {
             {8, 3, 2, 4, 5, 6, 7, 0, 9, 1}};
         const Dataset edgeTesting{1, 2, {0, 0, 1, 0, -1, 0, 0, 1}, {8, 3, 4, 5}};
         comparePredictions(edgeTraining, edgeTesting, edgeTesting.size());
+        // Cross default tile boundaries and exercise partial tiles, ties and k > tile size.
+        Dataset tiledTraining{1, 3, {}, {}};
+        Dataset tiledTesting{1, 3, {}, {}};
+        for (std::size_t i = 0; i < 529; ++i) {
+            tiledTraining.pixels.insert(tiledTraining.pixels.end(),
+                                        {float(i % 11), float(i % 7), float(i % 5)});
+            tiledTraining.labels.push_back(static_cast<std::uint8_t>(i % 10));
+        }
+        for (std::size_t i = 0; i < 37; ++i) {
+            tiledTesting.pixels.insert(tiledTesting.pixels.end(),
+                                       {float(i % 11), float(i % 7), float(i % 5)});
+            tiledTesting.labels.push_back(static_cast<std::uint8_t>(i % 10));
+        }
+        comparePredictions(tiledTraining, tiledTesting, 37);
+        comparePredictions(tiledTraining, tiledTesting, 37, 300);
         const auto training =
             loadMNIST("data/mnist/train-images-idx3-ubyte", "data/mnist/train-labels-idx1-ubyte");
         const auto testing =

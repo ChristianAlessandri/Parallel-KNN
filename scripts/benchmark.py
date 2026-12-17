@@ -27,6 +27,8 @@ BINARIES = {
     'openmp_simd_norms': 'knn_parallel_simd_norms',
     'sequential_simd_norms_heap': 'knn_simd_norms_heap',
     'openmp_simd_norms_heap': 'knn_parallel_simd_norms_heap',
+    'sequential_simd_norms_heap_block': 'knn_simd_norms_heap_block',
+    'openmp_simd_norms_heap_block': 'knn_parallel_simd_norms_heap_block',
 }
 
 
@@ -42,6 +44,10 @@ def parse_args():
     p.add_argument('--simd', action='store_true', help='include both SIMD variants')
     p.add_argument('--norms', action='store_true', help='include cached cosine norms variants (implies --simd)')
     p.add_argument('--heap', action='store_true', help='include heap reuse variants (implies --norms and --simd; cosine)')
+    p.add_argument('--blocking', action='store_true', help='include cache blocking (implies --heap)')
+    p.add_argument('--focused', action='store_true', help='with --blocking, compare only heap and blocked variants')
+    p.add_argument('--query-block', type=positive, default=16)
+    p.add_argument('--train-block', type=positive, default=256)
     p.add_argument('--counts', nargs='+', type=positive, default=[1000])
     p.add_argument('--k', nargs='+', type=positive, default=[5])
     p.add_argument('--metrics', nargs='+', choices=['euclidean', 'cosine'], default=['euclidean'])
@@ -54,11 +60,15 @@ def parse_args():
     p.add_argument('--proc-bind', choices=['close', 'spread'], default='spread')
     p.add_argument('--output', type=Path, default=ROOT / 'results')
     a = p.parse_args()
+    if a.focused and not a.blocking:
+        p.error('--focused requires --blocking')
+    if a.blocking:
+        a.heap = True
     if a.heap:
         a.norms = True
     if a.norms:
         a.simd = True
-        if a.metrics != ['cosine']:
+        if not a.blocking and a.metrics != ['cosine']:
             p.error('--norms requires --metrics cosine')
     if a.warmups < 0 or max(a.counts) > 10000:
         p.error('warmups must be nonnegative and counts must be <= 10000')
@@ -119,17 +129,26 @@ def run_one(config, phase, repetition, index, env, args, folder):
     actual_simd = bool(re.search(r'^Vectorization: SIMD\s*$', r.stdout, re.MULTILINE))
     actual_norms = bool(re.search(r'^Norm cache: compiled\s*$', r.stdout, re.MULTILINE))
     actual_heap = bool(re.search(r'^Heap reuse: compiled\s*$', r.stdout, re.MULTILINE))
+    actual_block = bool(re.search(r'^Cache blocking: compiled\s*$', r.stdout, re.MULTILINE))
+    if actual_block:
+        qb, = extract(r.stdout, r'^Query block: (\d+)\s*$')
+        tb, = extract(r.stdout, r'^Training block: (\d+)\s*$')
+        if (int(qb), int(tb)) != (args.query_block, args.train_block):
+            raise RuntimeError(f'Unexpected tile sizes: {log}')
     if (total != count or not 0 <= correct <= total or actual_mode != expected_mode
             or actual_simd != ('_simd' in mode)
             or actual_norms != ('_norms' in mode)
-            or actual_heap != mode.endswith('_heap')
+            or actual_heap != ('_heap' in mode)
+            or actual_block != mode.endswith('_block')
             or actual_metric != metric or int(actual_k) != k or not math.isfinite(elapsed)
             or elapsed <= 0):
         raise RuntimeError(f'Invalid measurement (try a larger count if time rounds to zero): {log}')
     return dict(mode=mode, metric=metric, k=k, count=count, threads_requested=threads,
                 schedule=schedule, phase=phase, repetition=repetition, order=index,
                 training_samples=int(training), dimensions=int(dimensions), correct=correct,
-                accuracy_percent=100 * correct / total, time_s=elapsed)
+                accuracy_percent=100 * correct / total, time_s=elapsed,
+                query_block=args.query_block if actual_block else '',
+                train_block=args.train_block if actual_block else '')
 
 
 def write_summary(folder, rows):
@@ -145,25 +164,31 @@ def write_summary(folder, rows):
         times = [r['time_s'] for r in group]
         mean = statistics.mean(times)
         mode, metric, k, count, threads, schedule = key
-        heap_reference_mode = mode.removesuffix('_heap')
+        block_reference_mode = mode.removesuffix('_block')
+        heap_reference_mode = block_reference_mode.removesuffix('_heap')
         reference_mode = heap_reference_mode.removesuffix('_norms')
         scalar_mode = reference_mode.removesuffix('_simd')
         scalar_seq = ('sequential', metric, k, count, 1, 'none')
         same_kernel_seq = (mode.replace('openmp', 'sequential', 1),
                            metric, k, count, 1, 'none')
-        speedup = means[scalar_seq] / mean
+        def ratio(reference):
+            return means[reference] / mean if reference in means else ''
+        speedup = ratio(scalar_seq)
         thread_speedup = means[same_kernel_seq] / mean
-        simd_speedup = means[(scalar_mode, metric, k, count, threads, schedule)] / mean
+        simd_speedup = ratio((scalar_mode, metric, k, count, threads, schedule))
         row = dict(zip(keys, key))
         row.update(n=len(times), mean_s=mean, median_s=statistics.median(times),
                    std_s=statistics.stdev(times) if len(times) > 1 else '',
                    min_s=min(times), max_s=max(times), accuracy_percent=group[0]['accuracy_percent'],
                    speedup=speedup, efficiency_percent=100 * thread_speedup / threads,
                    thread_speedup=thread_speedup, simd_speedup=simd_speedup,
-                   norms_speedup=means[(reference_mode, metric, k, count, threads, schedule)] / mean
+                   norms_speedup=ratio((reference_mode, metric, k, count, threads, schedule))
                    if '_simd' in mode else '',
-                   heap_speedup=means[(heap_reference_mode, metric, k, count, threads, schedule)] / mean
-                   if mode.endswith('_heap') else '')
+                   heap_speedup=ratio((heap_reference_mode, metric, k, count, threads, schedule))
+                   if mode.endswith('_heap') else '',
+                   block_speedup=ratio((block_reference_mode, metric, k, count, threads, schedule))
+                   if mode.endswith('_block') else '',
+                   query_block=group[0]['query_block'], train_block=group[0]['train_block'])
         summary.append(row)
     with (folder / 'summary.csv').open('w', newline='', encoding='utf-8') as f:
         writer = csv.DictWriter(f, fieldnames=list(summary[0]))
@@ -171,10 +196,14 @@ def write_summary(folder, rows):
         for row in summary:
             writer.writerow({k: f'{v:.8f}' if isinstance(v, float) else v for k, v in row.items()})
     for row in summary:
+        total_speedup = f"{row['speedup']:.3f}x" if row['speedup'] != '' else 'n/a'
+        simd_speedup = f"{row['simd_speedup']:.3f}x" if row['simd_speedup'] != '' else 'n/a'
+        block_speedup = f"{row['block_speedup']:.3f}x" if row['block_speedup'] != '' else 'n/a'
         print(f"{row['metric']:9} k={row['k']:2} N={row['count']:5} {row['mode']:10} "
               f"p={row['threads_requested']:2} {row['schedule']:10} "
-              f"mean={row['mean_s']:.4f}s speedup={row['speedup']:.3f}x "
-              f"thread_eff={row['efficiency_percent']:.1f}% SIMD={row['simd_speedup']:.3f}x")
+              f"mean={row['mean_s']:.4f}s speedup={total_speedup} "
+              f"thread_eff={row['efficiency_percent']:.1f}% SIMD={simd_speedup} "
+              f"block_speedup={block_speedup}")
 
 
 def main():
@@ -199,8 +228,14 @@ def main():
             configs.append(('sequential_simd_norms_heap', metric, k, count, 1, 'none'))
             configs.extend(('openmp_simd_norms_heap', metric, k, count, p, s)
                            for s in args.schedules for p in args.threads)
+        if args.blocking:
+            configs.append(('sequential_simd_norms_heap_block', metric, k, count, 1, 'none'))
+            configs.extend(('openmp_simd_norms_heap_block', metric, k, count, p, s)
+                           for s in args.schedules for p in args.threads)
+    if args.focused:
+        configs = [c for c in configs if '_heap' in c[0]]
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
-    folder = args.output.resolve() / f'{"heap" if args.heap else "norms" if args.norms else "simd" if args.simd else "scalar"}_{stamp}'
+    folder = args.output.resolve() / f'{"blocking" if args.blocking else "heap" if args.heap else "norms" if args.norms else "simd" if args.simd else "scalar"}_{stamp}'
     (folder / 'logs').mkdir(parents=True, exist_ok=False)
     print(f'Results: {folder}', flush=True)
     metadata = {'arguments': vars(args).copy(), 'timestamp_utc': stamp, 'status': 'incomplete',
@@ -215,10 +250,17 @@ def main():
                 'dataset_sha256': {}, 'build_command': ['make', '-B', 'sequential', 'parallel'] +
                     (['simd', 'parallel-simd'] if args.simd else []) +
                     (['simd-norms', 'parallel-simd-norms'] if args.norms else []) +
-                    (['simd-norms-heap', 'parallel-simd-norms-heap'] if args.heap else []),
+                    (['simd-norms-heap', 'parallel-simd-norms-heap'] if args.heap else []) +
+                    (['simd-norms-heap-block', 'parallel-simd-norms-heap-block',
+                      f'QUERY_BLOCK={args.query_block}', f'TRAIN_BLOCK={args.train_block}'] if args.blocking else []),
                 'speedup_definition': 'speedup: scalar sequential / current; thread_speedup: same kernel sequential / current; simd_speedup: same scalar configuration / current (includes norm caching if enabled); norms_speedup: matching original SIMD / current (blank for scalar); heap_speedup: matching norms variant / heap reuse variant; efficiency_percent: 100 * thread_speedup / requested threads',
                 'timing': 'Classifier reported time; fresh process per run; 4 decimal places',
                 'thread_counts': 'Requested thread counts; not measured inside parallel region'}
+    if args.focused:
+        metadata['build_command'] = ['make', '-B', 'simd-norms-heap', 'parallel-simd-norms-heap',
+                                     'simd-norms-heap-block', 'parallel-simd-norms-heap-block',
+                                     f'QUERY_BLOCK={args.query_block}', f'TRAIN_BLOCK={args.train_block}']
+    metadata['speedup_definition'] += '; block_speedup: matching heap variant / blocked variant; absent reference = blank'
     def save_metadata():
         (folder / 'metadata.json').write_text(json.dumps(metadata, indent=2, default=str) + '\n', encoding='utf-8')
     save_metadata()
