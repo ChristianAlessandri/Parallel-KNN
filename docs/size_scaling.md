@@ -19,12 +19,12 @@ At each fixed query count Q, define speedup S(p,Q) = T_seq(Q) / T_omp(p,Q) and e
 
 Results for Q = 1536, using mean classification time:
 
-| Variant | Sequential (s) | OpenMP 12 (s) | Speedup | Efficiency |
-|---|---:|---:|---:|---:|
-| FP64 Euclidean | 7.7488 | 1.5289 | 5.07× | 42.24% |
-| FP64 cosine | 7.6382 | 1.3256 | 5.76× | 48.02% |
-| FP32 Euclidean | 5.6251 | 0.6928 | 8.12× | 67.66% |
-| FP32 cosine | 5.7563 | 0.6786 | 8.48× | 70.69% |
+| Variant        | Sequential (s) | OpenMP 12 (s) | Speedup | Efficiency |
+| -------------- | -------------: | ------------: | ------: | ---------: |
+| FP64 Euclidean |         7.7488 |        1.5289 |   5.07× |     42.24% |
+| FP64 cosine    |         7.6382 |        1.3256 |   5.76× |     48.02% |
+| FP32 Euclidean |         5.6251 |        0.6928 |   8.12× |     67.66% |
+| FP32 cosine    |         5.7563 |        0.6786 |   8.48× |     70.69% |
 
 Only ceil(Q/32) query blocks are available as OpenMP loop iterations. At Q = 128 there are four blocks, so no more than four workers can classify them concurrently. At Q = 256 there are eight. At Q = 512 there are sixteen; an even static assignment across twelve workers cannot divide sixteen iterations equally, so some workers must handle two blocks. The scaling curves need not be monotonic: worker imbalance, SMT, host load and timing variability may all contribute. The largest observed sample coefficient of variation is approximately 12.4%, for Euclidean FP64 / Q128 / 8 threads.
 
@@ -33,26 +33,26 @@ Only ceil(Q/32) query blocks are available as OpenMP loop iterations. At Q = 128
 Keep the training set fixed and increase the query count linearly with requested thread count p: Q = 128p. There are exactly four 32-query blocks per requested worker. Weak efficiency is defined as E_w(p) = T_omp(1,128) / T_omp(p,128p), independently for each metric and precision. This is query-side weak scaling on one shared-memory machine; it is not scaling the training set or node count.
 
 | Threads | Queries | FP64 Euclidean | FP64 cosine | FP32 Euclidean | FP32 cosine |
-|---:|---:|---:|---:|---:|---:|
-| 1 | 128 | 100.0% | 100.0% | 100.0% | 100.0% |
-| 2 | 256 | 97.6% | 96.9% | 98.7% | 98.6% |
-| 4 | 512 | 88.8% | 85.5% | 95.1% | 94.8% |
-| 6 | 768 | 74.2% | 76.1% | 89.4% | 90.5% |
-| 8 | 1024 | 63.7% | 68.3% | 87.0% | 86.5% |
-| 12 | 1536 | 44.6% | 49.3% | 68.6% | 71.3% |
+| ------: | ------: | -------------: | ----------: | -------------: | ----------: |
+|       1 |     128 |         100.0% |      100.0% |         100.0% |      100.0% |
+|       2 |     256 |          97.6% |       96.9% |          98.7% |       98.6% |
+|       4 |     512 |          88.8% |       85.5% |          95.1% |       94.8% |
+|       6 |     768 |          74.2% |       76.1% |          89.4% |       90.5% |
+|       8 |    1024 |          63.7% |       68.3% |          87.0% |       86.5% |
+|      12 |    1536 |          44.6% |       49.3% |          68.6% |       71.3% |
 
 FP32 retains more weak efficiency than FP64 for both distance metrics. Shared execution resources, memory/cache contention, SMT and scheduling overhead may contribute to the decline, but this campaign does not measure counters or establish the individual causes. Requested threads beyond six share physical cores.
 
 ## Classification accuracy
 
-| Q | Euclidean | Cosine |
-|---:|---:|---:|
-| 128 | 98.44% | 98.44% |
-| 256 | 98.05% | 98.05% |
-| 512 | 96.68% | 97.66% |
-| 768 | 96.35% | 97.27% |
-| 1024 | 96.09% | 97.07% |
-| 1536 | 95.70% | 96.35% |
+|    Q | Euclidean | Cosine |
+| ---: | --------: | -----: |
+|  128 |    98.44% | 98.44% |
+|  256 |    98.05% | 98.05% |
+|  512 |    96.68% | 97.66% |
+|  768 |    96.35% | 97.27% |
+| 1024 |    96.09% | 97.07% |
+| 1536 |    95.70% | 96.35% |
 
 Accuracy changes with the selected test prefix, not with execution mode or precision in the observed workload. Agreement does not prove numerical equivalence on arbitrary inputs. Full-test-set validation at multiple k remains a separate experiment.
 

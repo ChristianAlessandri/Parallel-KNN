@@ -12,7 +12,8 @@ This project was developed for a university Parallel Programming assignment. Its
 - [Build variants and parameters](#build-variants-and-parameters)
 - [Correctness tests](#correctness-tests)
 - [Benchmarking](#benchmarking)
-- [Exploratory results](#exploratory-results)
+- [Experimental results](#experimental-results)
+- [Reproducibility](#reproducibility)
 - [Repository structure](#repository-structure)
 - [References and license](#references-and-license)
 
@@ -24,12 +25,15 @@ This project was developed for a university Parallel Programming assignment. Its
 - GCC with C++20 and OpenMP support, GNU Make, Python 3, Bash, curl and gzip.
 - Clang-Format for the optional code-formatting targets.
 - Internet access for the initial MNIST download.
+- Matplotlib and NumPy for optional figure regeneration; benchmarks themselves use the Python standard library.
 
 On Ubuntu:
 
 ```bash
 sudo apt update
 sudo apt install build-essential python3 curl gzip clang-format git
+# Optional, for generating the figures:
+sudo apt install python3-matplotlib python3-numpy
 ```
 
 Clone this repository and open its root directory. Under WSL2, working in the Linux filesystem (e.g. `~/projects/Parallel-KNN`) rather than under `/mnt/c` is recommended.
@@ -47,17 +51,19 @@ Run the selected optimized reference:
 
 ```bash
 make -B run-parallel-simd-norms-heap-block \
-    K=5 METRIC=euclidean COUNT=1000 THREADS=12
+    K=5 METRIC=euclidean COUNT=1000 THREADS=12 \
+    SIMD_ARCH_FLAGS="-mno-avx512f -mprefer-vector-width=256"
 ```
 
 Run the experimental single-precision variant:
 
 ```bash
 make -B run-parallel-precision \
-    K=5 METRIC=cosine COUNT=1000 THREADS=12
+    K=5 METRIC=cosine COUNT=1000 THREADS=12 \
+    SIMD_ARCH_FLAGS="-mno-avx512f -mprefer-vector-width=256"
 ```
 
-The latter is still an exhaustive search, but its reduced numerical precision can change neighbor rankings. It is not a replacement for the reference classifier.
+These SIMD flags reproduce the configuration measured on the reference x86-64 CPU; omit them or choose architecture-appropriate flags on other hardware. The latter is still an exhaustive search, but its reduced numerical precision can change neighbor rankings. It is not a replacement for the reference classifier.
 
 ## Dataset
 
@@ -120,7 +126,7 @@ The selected cache-blocked AoS implementation uses **32 queries per batch and 12
 
 The FP64 path remains the optimized reference. The FP32 path uses IEEE binary32 accumulation for selected operations, while norms, cosine denominator, returned distances and heap comparisons remain double precision. An integer-valued sum for MNIST can reach 784 × 255² = 50,979,600, above the 2²⁴ range in which binary32 represents every integer exactly. Identical predictions in experiments therefore do not guarantee identical distances, neighbor sets or labels for all inputs.
 
-Detailed development notes: [SIMD](README_SIMD.md), [norms](README_NORMS.md), [heap reuse](README_HEAP.md), [blocking](README_BLOCKING.md), [SoA](README_SOA.md), [precision](README_PRECISION.md). These notes preserve earlier experimental configurations; the current defaults are listed below.
+Detailed experimental analyses are available in [strong scaling](docs/strong_scaling.md), [OpenMP scheduling](docs/scheduling.md), [query-size scaling](docs/size_scaling.md) and [full MNIST / memory layout](docs/final_evaluation.md). Earlier runs are preserved in the benchmark archive (see [experiment index](docs/experiments.md)).
 
 ## Build variants and parameters
 
@@ -136,7 +142,7 @@ All variants are compiled from the same C++ sources with distinct compile-time f
 | Blocked SoA (experimental)      | `soa`                   | `parallel-soa`                   |
 | Blocked AoS FP32 (experimental) | `precision`             | `parallel-precision`             |
 
-Prefix a build target with `run-` to build and execute the corresponding classifier. Use `make help` to list the supported targets.
+Prefix a build target with `run-` to build and execute the corresponding classifier. Use `make build-all` to build all fourteen classifiers and the OpenMP smoke test, or `make help` to list the supported targets.
 
 | Make variable     | Default   | Description                                                                        |
 | ----------------- | --------- | ---------------------------------------------------------------------------------- |
@@ -175,14 +181,21 @@ The optional `--predictions` argument prints every predicted label outside the t
 
 ## Correctness tests
 
+Run the dataset-independent smoke, distance, classifier and metrics tests first:
+
+```bash
+make -j test-unit THREADS=4
+```
+
 Run the entire test suite with MNIST available:
 
 ```bash
-make -B -j test THREADS=6
+make -B -j test THREADS=6 \
+    SIMD_ARCH_FLAGS="-mno-avx512f -mprefer-vector-width=256"
 make format-check
 ```
 
-The tests cover IDX loading, distance formulas, accuracy, invalid input, deterministic distance and voting ties, numerical SIMD comparisons, tile boundaries, partial tiles, and agreement between sequential and OpenMP predictions. Variant-specific tests compare predicted labels; the experimental FP32 tests allow numerical rounding and report cross-precision label differences rather than treating those differences alone as implementation failures.
+Use the measured SIMD flags only on a compatible x86-64 machine. The tests cover IDX loading, distance formulas, accuracy, invalid input, deterministic distance and voting ties, numerical SIMD comparisons, tile boundaries, partial tiles, and agreement between sequential and OpenMP predictions. Variant-specific tests compare predicted labels; the experimental FP32 tests allow numerical rounding and report cross-precision label differences rather than treating those differences alone as implementation failures.
 
 To exercise alternative OpenMP schedules:
 
@@ -252,6 +265,8 @@ Each campaign creates a timestamped directory inside `results/` (or the chosen `
 | `build.log`     | Compiler commands and build output                                                                     |
 | `logs/`         | Individual classifier outputs                                                                          |
 
+The versioned campaigns retain raw CSVs, summaries, metadata and individual run logs. Older archives may omit the separate `build.log` because it was historically ignored by Git; the same compiler output is retained in `metadata.json` under `build.output`. New build logs can be tracked under `results/`.
+
 Only use completed campaigns for final comparisons. Preserve the raw measurements and metadata; use the following definitions when reporting speedup:
 
 | Measure                                  | Definition                                                             |
@@ -260,26 +275,108 @@ Only use completed campaigns for final comparisons. Preserve the raw measurement
 | Thread speedup (`thread_speedup`)        | Mean sequential time of the same optimization level / mean OpenMP time |
 | Thread efficiency (`efficiency_percent`) | 100 × thread speedup / requested thread count                          |
 | Precision speedup (`precision_speedup`)  | Matching blocked FP64 time / blocked FP32 time                         |
+| Layout speedup (`soa_speedup`)           | Matching blocked AoS time / blocked SoA time                           |
 | Accuracy                                 | 100 × correct classifications / number of test queries                 |
 
 `summary.csv` also contains ratios for individual optimization stages where the matching reference is available. A missing reference is represented by an empty value, not zero. In focused experiments, the overall scalar speedup may therefore be unavailable.
 
-## Exploratory results
+## Experimental results
 
 **Reference environment:** AMD Ryzen 5 7600X (6 physical cores, 12 logical processors), 1 MiB L2 per core and 32 MiB shared L3; Windows 11 / Ubuntu 24.04 WSL2; GCC 13.3.0. Full details are in [docs/hardware.md](docs/hardware.md).
 
-The final cache-blocking tuning campaign (2026-12-22, `tuning_final_20261222T145745Z`) compared three configurations using 1,000 test images, k = 5, static scheduling, 256-bit SIMD preference and five measured repetitions per configuration. The 32 × 128 configuration had the lowest mean time at 12 requested threads for both metrics and precision variants in that campaign.
+The final campaigns use static scheduling as the reference, explicit thread binding (`cores`, `spread`), query/training blocks of 32 × 128 and a 256-bit SIMD preference. The block choice comes from the earlier [final tuning campaign](results/tuning_final_20261222T145745Z/), not a universal optimum.
 
-| Metric    | Precision | Sequential mean | OpenMP mean (12T) | Thread speedup | Accuracy |
-| --------- | --------- | --------------: | ----------------: | -------------: | -------: |
-| Euclidean | FP64      |        5.0643 s |          0.9808 s |          5.16× |    96.1% |
-| Euclidean | FP32      |        3.6863 s |          0.4585 s |          8.04× |    96.1% |
-| Cosine    | FP64      |        4.9952 s |          0.8752 s |          5.71× |    97.1% |
-| Cosine    | FP32      |        3.8102 s |          0.4575 s |          8.33× |    97.1% |
+### Optimization and strong scaling
 
-No label disagreements were observed between the selected FP32 and FP64 configurations for these 1,000 queries at k = 5. The results are **exploratory tuning results**, not the final performance evaluation and not speedups over the original scalar sequential implementation. The full test-set accuracy and the effects of k, scheduling and query count are still to be evaluated in the final campaigns.
+For 1,000 test queries, k = 5, at 12 requested OpenMP threads. All times are arithmetic means; overall speedup is relative to the **original scalar sequential** classifier for the same metric.
 
-The blocked AoS FP64 variant has been selected as the optimized reference; SoA and FP32 are retained as separate experimental variants. Cache parameters and the preferred instruction width can be overridden on other hardware.
+| Metric    | Implementation   | Sequential (s) | OpenMP (s) | Overall speedup | Same-variant parallel speedup |
+| --------- | ---------------- | -------------: | ---------: | --------------: | ----------------------------: |
+| Euclidean | Scalar           |        26.4635 |     3.7092 |           7.13× |                         7.13× |
+| Euclidean | Blocked AoS FP64 |         5.0772 |     1.0211 |          25.92× |                         4.97× |
+| Euclidean | Blocked AoS FP32 |         3.6796 |     0.5429 |          48.74× |                         6.78× |
+| Cosine    | Scalar           |        35.7500 |     3.8542 |           9.28× |                         9.28× |
+| Cosine    | Blocked AoS FP64 |         5.0149 |     0.8900 |          40.17× |                         5.63× |
+| Cosine    | Blocked AoS FP32 |         3.7591 |     0.4813 |      **74.28×** |                         7.81× |
+
+![Same-implementation strong scaling](figures/strong_scaling/thread_speedup.png)
+
+The total gain includes both sequential kernel optimizations and OpenMP parallelism; it is not a 74.28× OpenMP speedup. At 12 threads, blocking provides an additional 2.33× Euclidean / 2.27× cosine gain versus the matching heap-reuse implementation. FP32 further accelerates the blocked kernels. All recorded labels agree within each metric for this workload (96.1% Euclidean, 97.1% cosine). Some timings, especially Euclidean FP32 at high thread counts, have notable variability; the plots and detailed analysis retain all valid measurements.
+
+See [strong scaling and optimization evaluation](docs/strong_scaling.md) for all intermediate stages, per-thread efficiency, error bars and baseline definitions.
+
+### OpenMP scheduling
+
+On 1,000 queries, k = 5, compare static, static chunks of one, dynamic chunks of one and four, and guided chunks of one and four at 6, 8 and 12 threads. The best aggregate matched ratio is dynamic,1 versus static (geometric mean 1.036× across metrics, precisions and thread counts), but it does not win every configuration and the small difference is comparable to measurement variability. Static remains the reproducible reference policy.
+
+See [scheduling analysis](docs/scheduling.md). Ratios compare policies within the same campaign.
+
+### Strong and weak scaling across query sizes
+
+A separate campaign varies the test query count from 128 to 1,536 at fixed training size (60,000). Strong scaling fixes the query count; weak scaling uses Q = 128p with p requested threads and divides the OpenMP-one-thread time at Q = 128 by the corresponding parallel time. It is query-side weak scaling on a shared-memory CPU, not scaling the training set or node count.
+
+At Q = 1,536 with 12 threads:
+
+| Metric    | Precision | Strong speedup | Strong efficiency | Weak efficiency |
+| --------- | --------- | -------------: | ----------------: | --------------: |
+| Euclidean | FP64      |          5.07× |            42.24% |           44.6% |
+| Cosine    | FP64      |          5.76× |            48.02% |           49.3% |
+| Euclidean | FP32      |          8.12× |            67.66% |           68.6% |
+| Cosine    | FP32      |          8.48× |            70.69% |           71.3% |
+
+![Weak-scaling efficiency](figures/size_scaling/weak_scaling_efficiency.png)
+
+At 128 queries, blocking exposes only four query blocks; requesting twelve threads does not create twelve independently schedulable blocks. Resource sharing and SMT may also contribute to the scaling trends, but those mechanisms were not isolated with hardware counters. See [query-size scaling](docs/size_scaling.md).
+
+### Full test set: accuracy and k
+
+The full MNIST test set (10,000 images) was evaluated against all 60,000 training images for k = 1, 5 and 10. Times below are means of three measurements; OpenMP uses 12 requested threads.
+
+| Metric    |   k |   Accuracy | Sequential FP64 (s) | OpenMP FP64 (s) | Sequential FP32 (s) | OpenMP FP32 (s) |
+| --------- | --: | ---------: | ------------------: | --------------: | ------------------: | --------------: |
+| Euclidean |   1 |     96.91% |              53.003 |          10.586 |              37.630 |       **4.578** |
+| Euclidean |   5 |     96.88% |              55.873 |          10.619 |              38.099 |           4.823 |
+| Euclidean |  10 |     96.65% |              53.019 |          10.735 |              38.549 |           5.057 |
+| Cosine    |   1 |     97.23% |              51.827 |           9.143 |              38.493 |           4.732 |
+| Cosine    |   5 | **97.30%** |              51.278 |           8.963 |              38.746 |           4.858 |
+| Cosine    |  10 |     97.08% |              51.961 |           8.916 |              39.730 |           4.830 |
+
+![Full-test accuracy across k](figures/final_evaluation/full_accuracy.png)
+
+Cosine at k = 5 gives the highest observed accuracy (9,730 correct); this is a descriptive comparison, not validation-set hyperparameter selection. FP32 and FP64 agree on every predicted label in all six metric/k configurations, including sequential and parallel runs. This does not imply identical numerical distances or neighbor sets for arbitrary input. The maximum same-variant parallel speedup is 8.23× (Cosine FP32, k = 10). FP64 remains the optimized reference, while FP32 is an experimental performance variant.
+
+### Memory layout: AoS vs SoA
+
+On 1,000 queries with k = 5 and the final block sizes, blocked AoS wins all six OpenMP comparisons across both distance metrics and 6, 8 and 12 requested threads. SoA wins only the sequential cosine comparison (1.18× relative to AoS). At 12 threads:
+
+| Metric    | Blocked AoS FP64 (s) | Blocked SoA FP64 (s) | AoS / SoA speedup |
+| --------- | -------------------: | -------------------: | ----------------: |
+| Euclidean |               1.0716 |               1.6321 |             0.66× |
+| Cosine    |               0.9201 |               1.1903 |             0.77× |
+
+The layout campaign verifies equal accuracy, not per-query labels, because the runner records full prediction strings only with `--precision`. SoA remains an experimental alternative. See [full test set and memory layout](docs/final_evaluation.md) for the complete comparisons.
+
+### Limitations
+
+- Times represent the classifier function, including preparation inside it, not end-to-end CLI latency. The benchmark records requested rather than independently measured OpenMP team sizes.
+- Results apply to the measured workstation, dataset and configuration; do not generalize exact speedup values to other hardware.
+- Host activity, SMT, memory sharing, CPU frequency and WSL2 virtualization can affect timings. The project does not independently attribute a measured slowdown to one cause or claim statistical significance from small differences.
+- Do not combine independent campaigns to form speedup ratios. The strong-scaling, scheduling, size-scaling, full-test and layout campaigns answer different questions; their absolute times are not interchangeable.
+
+## Reproducibility
+
+The repository includes 30 completed benchmark campaigns, totaling 3,800 classifier invocations (3,167 measured, 633 warm-ups). The six final campaigns include 2,268 invocations. The [experiment index](docs/experiments.md) links the exact input data, archived parameters and analysis scripts.
+
+The archived measurements can be checked and figures regenerated without MNIST or running the classifier again:
+
+```bash
+make verify-results
+make plots
+```
+
+The first command validates the archived metadata, raw/summary grids, timing statistics and execution logs, including FP32 label comparisons where available. It cannot independently establish classifier correctness without executing the original program against real labels. The second regenerates all final plots into `build/reproduced_figures/` using matplotlib and NumPy, leaving the versioned figures untouched. Use `make plots FIGURES_DIR=figures` only if you intend to replace those copies. Rendering may vary slightly across matplotlib versions.
+
+For a new experiment, install MNIST with `make download` and use the commands in [docs/experiments.md](docs/experiments.md). New timestamps and raw measurements are expected; exact wall-clock timings are not guaranteed reproducible.
 
 ## Repository structure
 
@@ -288,11 +385,12 @@ Parallel-KNN/
 ├── include/           # Dataset, distance, classifier and metrics interfaces
 ├── src/               # C++ implementations and CLI entry point
 ├── tests/             # Unit tests, parallel and optimization agreement tests
-├── scripts/           # Dataset download and benchmark runner
-├── docs/              # Experimental hardware documentation
+├── scripts/           # Dataset downloader, benchmarks, validation, plotting
+├── docs/              # Experiment index, analyses and reference hardware
+├── figures/           # Final figures in PNG and PDF
 ├── data/              # Downloaded datasets (ignored by Git)
-├── build/             # Generated executables and vectorization reports
-├── results/           # Benchmark runs
+├── build/             # Generated executables, reports and regenerated plots
+├── results/           # Archived benchmark runs (final/ and exploratory)
 ├── benchmarks/        # Reserved for benchmark-specific sources
 ├── Makefile
 ├── .clang-format
@@ -300,7 +398,7 @@ Parallel-KNN/
 └── LICENSE
 ```
 
-Development history is organized into Git commits and milestone tags. The optimization phase is represented by `v0.5.0`; final experimental evaluation and submission documentation follow.
+Development history is organized into Git commits and milestone tags. `v0.5.0` marks the optimization phase, `v0.6.0` strong-scaling evaluation, and `v0.7.0` the completed experimental campaign. Subsequent consolidation changes documentation and reproducibility tooling without modifying the measured classifier sources.
 
 ## References and license
 

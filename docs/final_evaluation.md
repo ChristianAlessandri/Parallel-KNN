@@ -17,25 +17,25 @@
 
 Mean classification seconds (standard deviations are visualized in the figures).
 
-| Metric | k | Accuracy | Sequential FP64 | OpenMP FP64 | Sequential FP32 | OpenMP FP32 |
-|---|---:|---:|---:|---:|---:|---:|
-| Euclidean | 1 | 96.91% | 53.0026 | 10.5862 | 37.6300 | 4.5784 |
-| Euclidean | 5 | 96.88% | 55.8730 | 10.6192 | 38.0992 | 4.8231 |
-| Euclidean | 10 | 96.65% | 53.0189 | 10.7352 | 38.5491 | 5.0570 |
-| Cosine | 1 | 97.23% | 51.8269 | 9.1433 | 38.4927 | 4.7322 |
-| Cosine | 5 | 97.30% | 51.2778 | 8.9634 | 38.7456 | 4.8578 |
-| Cosine | 10 | 97.08% | 51.9611 | 8.9163 | 39.7299 | 4.8300 |
+| Metric    |   k | Accuracy | Sequential FP64 | OpenMP FP64 | Sequential FP32 | OpenMP FP32 |
+| --------- | --: | -------: | --------------: | ----------: | --------------: | ----------: |
+| Euclidean |   1 |   96.91% |         53.0026 |     10.5862 |         37.6300 |      4.5784 |
+| Euclidean |   5 |   96.88% |         55.8730 |     10.6192 |         38.0992 |      4.8231 |
+| Euclidean |  10 |   96.65% |         53.0189 |     10.7352 |         38.5491 |      5.0570 |
+| Cosine    |   1 |   97.23% |         51.8269 |      9.1433 |         38.4927 |      4.7322 |
+| Cosine    |   5 |   97.30% |         51.2778 |      8.9634 |         38.7456 |      4.8578 |
+| Cosine    |  10 |   97.08% |         51.9611 |      8.9163 |         39.7299 |      4.8300 |
 
 Parallel speedup is the same-variant sequential mean divided by its OpenMP mean. Precision speedup is the matching FP64 mean divided by its FP32 mean. These are not overall speedups versus the original scalar implementation.
 
-| Metric | k | Parallel FP64 | Parallel FP32 | FP32 sequential gain | FP32 OpenMP gain | FP32/64 label disagreements |
-|---|---:|---:|---:|---:|---:|---:|
-| Euclidean | 1 | 5.01× | 8.22× | 1.41× | 2.31× | 0/10000 |
-| Euclidean | 5 | 5.26× | 7.90× | 1.47× | 2.20× | 0/10000 |
-| Euclidean | 10 | 4.94× | 7.62× | 1.38× | 2.12× | 0/10000 |
-| Cosine | 1 | 5.67× | 8.13× | 1.35× | 1.93× | 0/10000 |
-| Cosine | 5 | 5.72× | 7.98× | 1.32× | 1.85× | 0/10000 |
-| Cosine | 10 | 5.83× | 8.23× | 1.31× | 1.85× | 0/10000 |
+| Metric    |   k | Parallel FP64 | Parallel FP32 | FP32 sequential gain | FP32 OpenMP gain | FP32/64 label disagreements |
+| --------- | --: | ------------: | ------------: | -------------------: | ---------------: | --------------------------: |
+| Euclidean |   1 |         5.01× |         8.22× |                1.41× |            2.31× |                     0/10000 |
+| Euclidean |   5 |         5.26× |         7.90× |                1.47× |            2.20× |                     0/10000 |
+| Euclidean |  10 |         4.94× |         7.62× |                1.38× |            2.12× |                     0/10000 |
+| Cosine    |   1 |         5.67× |         8.13× |                1.35× |            1.93× |                     0/10000 |
+| Cosine    |   5 |         5.72× |         7.98× |                1.32× |            1.85× |                     0/10000 |
+| Cosine    |  10 |         5.83× |         8.23× |                1.31× |            1.85× |                     0/10000 |
 
 ### Interpretation
 
@@ -48,16 +48,16 @@ Parallel speedup is the same-variant sequential mean divided by its OpenMP mean.
 
 Mean classification seconds, with matched AoS / SoA speedup (greater than 1 favors SoA).
 
-| Metric | Execution | AoS (s) | SoA (s) | AoS / SoA |
-|---|---|---:|---:|---:|
-| Euclidean | sequential | 5.3616 | 6.2591 | 0.857× |
-| Euclidean | OpenMP 6 | 1.3613 | 1.8933 | 0.719× |
-| Euclidean | OpenMP 8 | 1.0807 | 1.5835 | 0.682× |
-| Euclidean | OpenMP 12 | 1.0716 | 1.6321 | 0.657× |
-| Cosine | sequential | 5.2428 | 4.4521 | 1.178× |
-| Cosine | OpenMP 6 | 1.2826 | 1.3500 | 0.950× |
-| Cosine | OpenMP 8 | 1.0180 | 1.1376 | 0.895× |
-| Cosine | OpenMP 12 | 0.9201 | 1.1903 | 0.773× |
+| Metric    | Execution  | AoS (s) | SoA (s) | AoS / SoA |
+| --------- | ---------- | ------: | ------: | --------: |
+| Euclidean | sequential |  5.3616 |  6.2591 |    0.857× |
+| Euclidean | OpenMP 6   |  1.3613 |  1.8933 |    0.719× |
+| Euclidean | OpenMP 8   |  1.0807 |  1.5835 |    0.682× |
+| Euclidean | OpenMP 12  |  1.0716 |  1.6321 |    0.657× |
+| Cosine    | sequential |  5.2428 |  4.4521 |    1.178× |
+| Cosine    | OpenMP 6   |  1.2826 |  1.3500 |    0.950× |
+| Cosine    | OpenMP 8   |  1.0180 |  1.1376 |    0.895× |
+| Cosine    | OpenMP 12  |  0.9201 |  1.1903 |    0.773× |
 
 All eight Euclidean layout/mode combinations share accuracy 96.10%; all eight cosine combinations share accuracy 97.10%. Equal accuracy is not proof of identical predictions. The runner does not retain per-query labels without `--precision`.
 
@@ -66,6 +66,7 @@ AoS wins all six parallel comparisons and Euclidean sequential. SoA wins cosine 
 ## Reproducing the figures
 
 Each chart is available in PNG and PDF:
+
 - [Accuracy across k](../figures/final_evaluation/full_accuracy.pdf)
 - [Full-test classification times](../figures/final_evaluation/full_times.pdf)
 - [Full-test parallel speedup](../figures/final_evaluation/full_speedup.pdf)

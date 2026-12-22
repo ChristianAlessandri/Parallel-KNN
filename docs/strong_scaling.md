@@ -17,14 +17,14 @@
 
 At 12 requested threads:
 
-| Metric | Implementation | Sequential mean (s) | OpenMP mean (s) | Overall speedup | Same-variant thread speedup | Thread efficiency |
-|---|---|---:|---:|---:|---:|---:|
-| Euclidean | Scalar | 26.4635 | 3.7092 | 7.13× | 7.13× | 59.45% |
-| Euclidean | Blocked AoS FP64 | 5.0772 | 1.0211 | 25.92× | 4.97× | 41.43% |
-| Euclidean | Blocked AoS FP32 | 3.6796 | 0.5429 | 48.74× | 6.78× | 56.48% |
-| Cosine | Scalar | 35.7500 | 3.8542 | 9.28× | 9.28× | 77.30% |
-| Cosine | Blocked AoS FP64 | 5.0149 | 0.8900 | 40.17× | 5.63× | 46.96% |
-| Cosine | Blocked AoS FP32 | 3.7591 | 0.4813 | 74.28× | 7.81× | 65.09% |
+| Metric    | Implementation   | Sequential mean (s) | OpenMP mean (s) | Overall speedup | Same-variant thread speedup | Thread efficiency |
+| --------- | ---------------- | ------------------: | --------------: | --------------: | --------------------------: | ----------------: |
+| Euclidean | Scalar           |             26.4635 |          3.7092 |           7.13× |                       7.13× |            59.45% |
+| Euclidean | Blocked AoS FP64 |              5.0772 |          1.0211 |          25.92× |                       4.97× |            41.43% |
+| Euclidean | Blocked AoS FP32 |              3.6796 |          0.5429 |          48.74× |                       6.78× |            56.48% |
+| Cosine    | Scalar           |             35.7500 |          3.8542 |           9.28× |                       9.28× |            77.30% |
+| Cosine    | Blocked AoS FP64 |              5.0149 |          0.8900 |          40.17× |                       5.63× |            46.96% |
+| Cosine    | Blocked AoS FP32 |              3.7591 |          0.4813 |          74.28× |                       7.81× |            65.09% |
 
 Overall speedup uses the scalar sequential mean for the same metric; thread speedup uses the sequential mean of the same optimization level. Efficiency uses the requested thread count, not the physical core count. The FP64 blocked variant is the reference optimized classifier; FP32 remains experimental.
 

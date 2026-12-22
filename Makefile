@@ -14,6 +14,7 @@ BLOCK_FLAGS = -DKNN_BLOCKING -DKNN_QUERY_BLOCK=$(QUERY_BLOCK) -DKNN_TRAIN_BLOCK=
 CLANG_FORMAT ?= clang-format
 PYTHON ?= python3
 BENCHMARK_ARGS ?=
+FIGURES_DIR ?= $(BUILD_DIR)/reproduced_figures
 
 # Directories
 BUILD_DIR = build
@@ -93,6 +94,8 @@ BINARIES = $(OPENMP_TEST) $(DATASET_TEST) $(DISTANCE_TEST) \
 
 # Public build targets
 all: $(OPENMP_TEST) sequential parallel simd parallel-simd
+build-all: all simd-norms parallel-simd-norms simd-norms-heap parallel-simd-norms-heap \
+           simd-norms-heap-block parallel-simd-norms-heap-block soa parallel-soa precision parallel-precision
 sequential: $(KNN_TARGET)
 parallel: $(PARALLEL_TARGET)
 simd: $(SIMD_TARGET)
@@ -238,6 +241,8 @@ simd-report: | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -fopt-info-vec-optimized -S $(DISTANCE_SRC) -o $(BUILD_DIR)/distance_simd.s 2> $(BUILD_DIR)/simd_vectorization.txt
 	cat $(BUILD_DIR)/simd_vectorization.txt
 
+test-unit: run run-distance run-knn-tests run-metrics-tests
+
 test: run-precision-tests run-soa-tests run-block-tests run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests run-norms-tests run-heap-tests
 
 # Dataset and formatting tools
@@ -257,6 +262,25 @@ format-check:
 benchmark:
 	$(PYTHON) scripts/benchmark.py $(BENCHMARK_ARGS)
 
+# Reproducibility tools: no MNIST download or classifier execution required.
+verify-results:
+	$(PYTHON) scripts/verify_results.py results
+
+plots:
+	$(PYTHON) scripts/plot_scaling.py \
+	    results/final/01_strong_scaling/precision_20261222T153555_584242Z \
+	    --output "$(FIGURES_DIR)/strong_scaling"
+	$(PYTHON) scripts/plot_scheduling.py \
+	    results/final/02_scheduling/precision_20261222T164914_215233Z \
+	    --output "$(FIGURES_DIR)/scheduling"
+	$(PYTHON) scripts/plot_size_scaling.py \
+	    results/final/03_size_scaling/precision_20261222T171527_279383Z \
+	    --output "$(FIGURES_DIR)/size_scaling"
+	$(PYTHON) scripts/plot_final_evaluation.py \
+	    results/final/04_k_full/precision_20261222T183523_858746Z \
+	    results/final/05_soa_final/soa_20261222T191730_592083Z \
+	    --output "$(FIGURES_DIR)/final_evaluation"
+
 # Maintenance
 clean:
 	$(RM) -r $(BUILD_DIR)
@@ -269,6 +293,7 @@ help:
 	@printf '%s\n' \
 	    'Build:' \
 	    '  make                       Build four classifiers and OpenMP smoke test' \
+	    '  make build-all             Build all fourteen classifier variants' \
 	    '  make sequential            Build scalar sequential classifier' \
 	    '  make parallel              Build scalar OpenMP classifier' \
 	    '  make simd                  Build sequential SIMD classifier' \
@@ -283,7 +308,8 @@ help:
 	    '  make run-simd COUNT=1000' \
 	    '  make run-parallel-simd THREADS=6 COUNT=1000' \
 	    'Tests:' \
-	    '  make test                  Run all correctness tests' \
+	    '  make test-unit             Run tests that do not require MNIST' \
+	    '  make test                  Run all correctness tests (requires MNIST)' \
 	    '  make run-simd-tests        Compare scalar and SIMD predictions' \
 	    '  make simd-report           Generate vectorization report and assembly' \
 	    '  make run-metrics-tests     Run accuracy unit tests' \
@@ -304,10 +330,13 @@ help:
 	    '  make format                Format C++ files' \
 	    '  make format-check          Check formatting' \
 	    '  make benchmark             Run scalar benchmarks (BENCHMARK_ARGS=--simd includes SIMD)' \
+	    '  make verify-results        Validate archived CSVs, metadata and logs' \
+	    '  make plots                 Regenerate final figures in build/reproduced_figures' \
 	    '  make clean                 Remove build artifacts' \
 	    '  make rebuild               Clean and rebuild default targets'
 
-.PHONY: all sequential parallel test test-dataset test-distance test-knn test-parallel \
+.PHONY: all build-all sequential parallel test test-unit test-dataset test-distance test-knn test-parallel \
+        verify-results plots \
         run run-sequential run-parallel run-dataset run-distance run-knn-tests \
         run-parallel-tests test-metrics run-metrics-tests download format format-check clean rebuild help benchmark
 

@@ -1,0 +1,5 @@
+make[1]: Entering directory '/home/christian/projects/Parallel-KNN'
+mkdir -p build
+g++ -Iinclude -std=c++20 -O3 -march=native -Wall -Wextra -fno-tree-vectorize  src/main.cpp src/dataset.cpp src/knn.cpp src/distance.cpp src/metrics.cpp  -o build/knn_sequential
+g++ -Iinclude -std=c++20 -O3 -march=native -Wall -Wextra -fno-tree-vectorize -fopenmp -DKNN_PARALLEL  src/main.cpp src/dataset.cpp src/knn.cpp src/distance.cpp src/metrics.cpp  -o build/knn_parallel
+make[1]: Leaving directory '/home/christian/projects/Parallel-KNN'

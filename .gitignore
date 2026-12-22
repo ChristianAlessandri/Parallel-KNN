@@ -21,3 +21,6 @@ __pycache__/
 # Temporary files
 *.tmp
 *.log
+
+# Preserve compiler provenance for archived benchmark campaigns.
+!/results/**/build.log
