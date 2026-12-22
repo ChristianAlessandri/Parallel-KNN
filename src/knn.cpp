@@ -128,10 +128,10 @@ std::uint8_t predictOne(const Dataset& training,
 #error "Blocking requires cached norms and heap reuse"
 #endif
 #ifndef KNN_QUERY_BLOCK
-#define KNN_QUERY_BLOCK 16
+#define KNN_QUERY_BLOCK 32
 #endif
 #ifndef KNN_TRAIN_BLOCK
-#define KNN_TRAIN_BLOCK 256
+#define KNN_TRAIN_BLOCK 128
 #endif
 static_assert(KNN_QUERY_BLOCK > 0 && KNN_TRAIN_BLOCK > 0);
 constexpr std::size_t QUERY_BLOCK = KNN_QUERY_BLOCK;

@@ -1,0 +1,114 @@
+{
+  "arguments": {
+    "simd": true,
+    "norms": true,
+    "heap": true,
+    "blocking": true,
+    "soa": false,
+    "precision": true,
+    "focused": true,
+    "query_block": 32,
+    "train_block": 256,
+    "counts": [
+      1000
+    ],
+    "k": [
+      5
+    ],
+    "metrics": [
+      "euclidean",
+      "cosine"
+    ],
+    "threads": [
+      6,
+      8,
+      12
+    ],
+    "schedules": [
+      "static"
+    ],
+    "repeats": 5,
+    "warmups": 1,
+    "seed": 42,
+    "places": "cores",
+    "proc_bind": "spread",
+    "output": "results/tuning_final_20261222T145745Z/q32_t256"
+  },
+  "timestamp_utc": "20261222T150051_204805Z",
+  "status": "complete",
+  "git_head": {
+    "returncode": 0,
+    "output": "1932482042c7226075631be087c002f3b3a7a7ad"
+  },
+  "git_status": {
+    "returncode": 0,
+    "output": "?? results/precision_20261222T113328_875196Z/\n?? results/precision_20261222T113404_894453Z/\n?? results/tuning_20261222T114602Z/\n?? results/tuning_final_20261222T145745Z/"
+  },
+  "git_tags": {
+    "returncode": 0,
+    "output": ""
+  },
+  "hardware": {
+    "returncode": 0,
+    "output": "Architecture:                            x86_64\nCPU op-mode(s):                          32-bit, 64-bit\nAddress sizes:                           48 bits physical, 48 bits virtual\nByte Order:                              Little Endian\nCPU(s):                                  12\nOn-line CPU(s) list:                     0-11\nVendor ID:                               AuthenticAMD\nModel name:                              AMD Ryzen 5 7600X 6-Core Processor\nCPU family:                              25\nModel:                                   97\nThread(s) per core:                      2\nCore(s) per socket:                      6\nSocket(s):                               1\nStepping:                                2\nBogoMIPS:                                9399.79\nFlags:                                   fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good nopl xtopology tsc_reliable nonstop_tsc cpuid extd_apicid tsc_known_freq pni pclmulqdq ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand hypervisor lahf_lm cmp_legacy svm cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw topoext perfctr_core ssbd ibrs ibpb stibp vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves avx512_bf16 clzero xsaveerptr arat npt nrip_save tsc_scale vmcb_clean flushbyasid decodeassists pausefilter pfthreshold avx512vbmi umip avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid fsrm\nVirtualization:                          AMD-V\nHypervisor vendor:                       Microsoft\nVirtualization type:                     full\nL1d cache:                               192 KiB (6 instances)\nL1i cache:                               192 KiB (6 instances)\nL2 cache:                                6 MiB (6 instances)\nL3 cache:                                32 MiB (1 instance)\nNUMA node(s):                            1\nNUMA node0 CPU(s):                       0-11\nVulnerability Gather data sampling:      Not affected\nVulnerability Ghostwrite:                Not affected\nVulnerability Indirect target selection: Not affected\nVulnerability Itlb multihit:             Not affected\nVulnerability L1tf:                      Not affected\nVulnerability Mds:                       Not affected\nVulnerability Meltdown:                  Not affected\nVulnerability Mmio stale data:           Not affected\nVulnerability Old microcode:             Not affected\nVulnerability Reg file data sampling:    Not affected\nVulnerability Retbleed:                  Not affected\nVulnerability Spec rstack overflow:      Vulnerable: Safe RET, no microcode\nVulnerability Spec store bypass:         Mitigation; Speculative Store Bypass disabled via prctl\nVulnerability Spectre v1:                Mitigation; usercopy/swapgs barriers and __user pointer sanitization\nVulnerability Spectre v2:                Mitigation; Retpolines; IBPB conditional; IBRS_FW; STIBP always-on; RSB filling; PBRSB-eIBRS Not affected; BHI Not affected\nVulnerability Srbds:                     Not affected\nVulnerability Tsa:                       Vulnerable: No microcode\nVulnerability Tsx async abort:           Not affected\nVulnerability Vmscape:                   Not affected"
+  },
+  "memory": {
+    "returncode": 0,
+    "output": "total        used        free      shared  buff/cache   available\nMem:            15Gi       1.7Gi        13Gi       4.2Mi       514Mi        13Gi\nSwap:          4.0Gi          0B       4.0Gi"
+  },
+  "kernel": {
+    "returncode": 0,
+    "output": "Linux DESKTOP-HNLA449 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64 x86_64 x86_64 GNU/Linux"
+  },
+  "compiler_default": {
+    "returncode": 0,
+    "output": "g++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0\nCopyright (C) 2023 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE."
+  },
+  "make_version": {
+    "returncode": 0,
+    "output": "GNU Make 4.3\nBuilt for x86_64-pc-linux-gnu\nCopyright (C) 1988-2020 Free Software Foundation, Inc.\nLicense GPLv3+: GNU GPL version 3 or later <http://gnu.org/licenses/gpl.html>\nThis is free software: you are free to change and redistribute it.\nThere is NO WARRANTY, to the extent permitted by law."
+  },
+  "cpu_affinity": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11
+  ],
+  "dataset_sha256": {
+    "train-images-idx3-ubyte": "ba891046e6505d7aadcbbe25680a0738ad16aec93bde7f9b65e87a2fc25776db",
+    "train-labels-idx1-ubyte": "65a50cbbf4e906d70832878ad85ccda5333a97f0f4c3dd2ef09a8a9eef7101c5",
+    "t10k-images-idx3-ubyte": "0fa7898d509279e482958e8ce81c8e77db3f2f8254e26661ceb7762c4d494ce7",
+    "t10k-labels-idx1-ubyte": "ff7bcfd416de33731a308c3f266cc351222c34898ecbeaf847f06e48f7ec33f2"
+  },
+  "build_command": [
+    "make",
+    "-B",
+    "simd-norms-heap-block",
+    "parallel-simd-norms-heap-block",
+    "QUERY_BLOCK=32",
+    "TRAIN_BLOCK=256",
+    "precision",
+    "parallel-precision"
+  ],
+  "speedup_definition": "speedup: scalar sequential / current; thread_speedup: same kernel sequential / current; simd_speedup: same scalar configuration / current (includes norm caching if enabled); norms_speedup: matching original SIMD / current (blank for scalar); heap_speedup: matching norms variant / heap reuse variant; efficiency_percent: 100 * thread_speedup / requested threads; precision_speedup: matching blocked double / blocked float; prediction_disagreements: differing labels vs matching double; accuracy_delta_pp: float minus double accuracy in percentage points; soa_speedup: matching blocked AoS / blocked SoA; block_speedup: matching heap variant / blocked variant; absent reference = blank",
+  "timing": "Classifier reported time; fresh process per run; 4 decimal places",
+  "thread_counts": "Requested thread counts; not measured inside parallel region",
+  "build": {
+    "returncode": 0,
+    "output": "mkdir -p build\ng++ -Iinclude -std=c++20 -O3 -march=native -Wall -Wextra -fno-tree-vectorize -fopenmp-simd -mno-avx512f -mprefer-vector-width=256 -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP -DKNN_BLOCKING -DKNN_QUERY_BLOCK=32 -DKNN_TRAIN_BLOCK=256  src/main.cpp src/dataset.cpp src/knn.cpp src/distance.cpp src/metrics.cpp  -o build/knn_simd_norms_heap_block\ng++ -Iinclude -std=c++20 -O3 -march=native -Wall -Wextra -fno-tree-vectorize -fopenmp -mno-avx512f -mprefer-vector-width=256 -DKNN_PARALLEL -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP -DKNN_BLOCKING -DKNN_QUERY_BLOCK=32 -DKNN_TRAIN_BLOCK=256  src/main.cpp src/dataset.cpp src/knn.cpp src/distance.cpp src/metrics.cpp  -o build/knn_parallel_simd_norms_heap_block\ng++ -Iinclude -std=c++20 -O3 -march=native -Wall -Wextra -fno-tree-vectorize -fopenmp-simd -mno-avx512f -mprefer-vector-width=256 -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP -DKNN_BLOCKING -DKNN_QUERY_BLOCK=32 -DKNN_TRAIN_BLOCK=256 -DKNN_FLOAT_ACCUM  src/main.cpp src/dataset.cpp src/knn.cpp src/distance.cpp src/metrics.cpp  -o build/knn_simd_norms_heap_block_float\ng++ -Iinclude -std=c++20 -O3 -march=native -Wall -Wextra -fno-tree-vectorize -fopenmp -mno-avx512f -mprefer-vector-width=256 -DKNN_PARALLEL -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP -DKNN_BLOCKING -DKNN_QUERY_BLOCK=32 -DKNN_TRAIN_BLOCK=256 -DKNN_FLOAT_ACCUM  src/main.cpp src/dataset.cpp src/knn.cpp src/distance.cpp src/metrics.cpp  -o build/knn_parallel_simd_norms_heap_block_float"
+  },
+  "binary_sha256": {
+    "knn_parallel_simd_norms_heap_block": "56b45afca573ea6f73a8e0a6bc4956fe9c6aecc43a5dbaa2ae4c550a3511cceb",
+    "knn_parallel_simd_norms_heap_block_float": "3ce44b1ec6ca333a9acdceb67daa61b2b5c68ba82ec50b526a5cfbc8bf342fa2",
+    "knn_simd_norms_heap_block": "b480f96672c34e4277fcbac9b6d624dae2a2010360ee6216cfe37cda5e8040e1",
+    "knn_simd_norms_heap_block_float": "dcfd12d64a203cbbfa6368003d8abacf7e92ea1ff6c8de34bd7e77f030f1809b"
+  }
+}
