@@ -1,0 +1,28 @@
+/home/christian/projects/Parallel-KNN/build/knn_parallel_simd_norms_heap_block_float 5 euclidean 256 --predictions
+('openmp_simd_norms_heap_block_float', 'euclidean', 5, 256, 4, 'static')
+measurement 2
+
+STDOUT
+Loading MNIST...
+Mode: OpenMP
+Vectorization: SIMD
+Norm cache: compiled
+Heap reuse: compiled
+Cache blocking: compiled
+Query block: 32
+Training block: 128
+Distance accumulation: float
+Training samples: 60000
+Test samples: 256
+Dimensions: 784
+k: 5
+Metric: euclidean
+
+Classifying...
+Predictions: 7210414959069015973496654074013130727121174235124463556041957893746430702917329776278473613693141769605499219487397944925476790585665781016467317182029955156034465465451447232718181850892501110901164236111395294593903655722712841733887922415887230642419577
+
+Correct predictions: 251 / 256
+Accuracy: 98.0469%
+Execution time: 0.2467 s
+
+STDERR
