@@ -1,0 +1,22 @@
+/home/christian/projects/Parallel-KNN/build/knn_parallel_simd 5 cosine 100 --predictions
+('openmp_simd', 'cosine', 5, 100, 4, 'static')
+measurement 1
+
+STDOUT
+Loading MNIST...
+Mode: OpenMP
+Vectorization: SIMD
+Training samples: 60000
+Test samples: 100
+Dimensions: 784
+k: 5
+Metric: cosine
+
+Classifying...
+Predictions: 7210414959069015973496654074013130727121174235124463556041957893746430702917329776278473613693141769
+
+Correct predictions: 99 / 100
+Accuracy: 99.0000%
+Execution time: 0.2564 s
+
+STDERR
