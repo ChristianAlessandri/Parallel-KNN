@@ -31,6 +31,8 @@ BINARIES = {
     'openmp_simd_norms_heap_block': 'knn_parallel_simd_norms_heap_block',
     'sequential_simd_norms_heap_block_soa': 'knn_simd_norms_heap_block_soa',
     'openmp_simd_norms_heap_block_soa': 'knn_parallel_simd_norms_heap_block_soa',
+    'sequential_simd_norms_heap_block_float': 'knn_simd_norms_heap_block_float',
+    'openmp_simd_norms_heap_block_float': 'knn_parallel_simd_norms_heap_block_float',
 }
 
 
@@ -48,7 +50,8 @@ def parse_args():
     p.add_argument('--heap', action='store_true', help='include heap reuse variants (implies --norms and --simd; cosine)')
     p.add_argument('--blocking', action='store_true', help='include cache blocking (implies --heap)')
     p.add_argument('--soa', action='store_true', help='include global SoA variants (implies --blocking)')
-    p.add_argument('--focused', action='store_true', help='with --soa compare AoS/SoA blocked variants; otherwise compare heap and blocked variants')
+    p.add_argument('--precision', action='store_true', help='compare experimental float accumulators with blocked double AoS (implies --blocking)')
+    p.add_argument('--focused', action='store_true', help='compare only the two optimization levels selected by --precision, --soa or --blocking')
     p.add_argument('--query-block', type=positive, default=16)
     p.add_argument('--train-block', type=positive, default=256)
     p.add_argument('--counts', nargs='+', type=positive, default=[1000])
@@ -63,7 +66,9 @@ def parse_args():
     p.add_argument('--proc-bind', choices=['close', 'spread'], default='spread')
     p.add_argument('--output', type=Path, default=ROOT / 'results')
     a = p.parse_args()
-    if a.soa:
+    if a.precision and a.soa:
+        p.error('--precision and --soa are separate experiments')
+    if a.soa or a.precision:
         a.blocking = True
     if a.focused and not a.blocking:
         p.error('--focused requires --blocking')
@@ -116,6 +121,8 @@ def run_one(config, phase, repetition, index, env, args, folder):
         run_env.update(OMP_NUM_THREADS=str(threads), OMP_SCHEDULE=schedule,
                        OMP_PLACES=args.places, OMP_PROC_BIND=args.proc_bind, OMP_DYNAMIC='false')
     cmd = [str(binary), str(k), metric, str(count)]
+    if args.precision:
+        cmd.append('--predictions')
     r = subprocess.run(cmd, cwd=ROOT, env=run_env, text=True, capture_output=True)
     log = folder / 'logs' / f'{index:04d}.txt'
     log.write_text(f'{shlex.join(cmd)}\n{config}\n{phase} {repetition}\n'
@@ -136,6 +143,12 @@ def run_one(config, phase, repetition, index, env, args, folder):
     actual_heap = bool(re.search(r'^Heap reuse: compiled\s*$', r.stdout, re.MULTILINE))
     actual_block = bool(re.search(r'^Cache blocking: compiled\s*$', r.stdout, re.MULTILINE))
     actual_soa = bool(re.search(r'^Training layout: SoA\s*$', r.stdout, re.MULTILINE))
+    actual_float = bool(re.search(r'^Distance accumulation: float\s*$', r.stdout, re.MULTILINE))
+    predictions = ''
+    if args.precision:
+        predictions, = extract(r.stdout, r'^Predictions: ([0-9]+)$')
+        if len(predictions) != count:
+            raise RuntimeError(f'Unexpected prediction count: {log}')
     if actual_block:
         qb, = extract(r.stdout, r'^Query block: (\d+)\s*$')
         tb, = extract(r.stdout, r'^Training block: (\d+)\s*$')
@@ -147,6 +160,7 @@ def run_one(config, phase, repetition, index, env, args, folder):
             or actual_heap != ('_heap' in mode)
             or actual_block != ('_block' in mode)
             or actual_soa != mode.endswith('_soa')
+            or actual_float != mode.endswith('_float')
             or actual_metric != metric or int(actual_k) != k or not math.isfinite(elapsed)
             or elapsed <= 0):
         raise RuntimeError(f'Invalid measurement (try a larger count if time rounds to zero): {log}')
@@ -155,7 +169,8 @@ def run_one(config, phase, repetition, index, env, args, folder):
                 training_samples=int(training), dimensions=int(dimensions), correct=correct,
                 accuracy_percent=100 * correct / total, time_s=elapsed,
                 query_block=args.query_block if actual_block else '',
-                train_block=args.train_block if actual_block else '')
+                train_block=args.train_block if actual_block else '',
+                predictions=predictions)
 
 
 def write_summary(folder, rows):
@@ -171,7 +186,8 @@ def write_summary(folder, rows):
         times = [r['time_s'] for r in group]
         mean = statistics.mean(times)
         mode, metric, k, count, threads, schedule = key
-        soa_reference_mode = mode.removesuffix('_soa')
+        precision_reference_mode = mode.removesuffix('_float')
+        soa_reference_mode = precision_reference_mode.removesuffix('_soa')
         block_reference_mode = soa_reference_mode.removesuffix('_block')
         heap_reference_mode = block_reference_mode.removesuffix('_heap')
         reference_mode = heap_reference_mode.removesuffix('_norms')
@@ -199,6 +215,14 @@ def write_summary(folder, rows):
                    soa_speedup=ratio((soa_reference_mode, metric, k, count, threads, schedule))
                    if mode.endswith('_soa') else '',
                    query_block=group[0]['query_block'], train_block=group[0]['train_block'])
+        row.update(precision_speedup='', prediction_disagreements='', accuracy_delta_pp='')
+        if mode.endswith('_float'):
+            reference_key = (precision_reference_mode, metric, k, count, threads, schedule)
+            reference = groups[reference_key][0]
+            row['precision_speedup'] = ratio(reference_key)
+            row['prediction_disagreements'] = sum(a != b for a, b in zip(
+                reference['predictions'], group[0]['predictions']))
+            row['accuracy_delta_pp'] = row['accuracy_percent'] - reference['accuracy_percent']
         summary.append(row)
     with (folder / 'summary.csv').open('w', newline='', encoding='utf-8') as f:
         writer = csv.DictWriter(f, fieldnames=list(summary[0]))
@@ -210,11 +234,14 @@ def write_summary(folder, rows):
         simd_speedup = f"{row['simd_speedup']:.3f}x" if row['simd_speedup'] != '' else 'n/a'
         block_speedup = f"{row['block_speedup']:.3f}x" if row['block_speedup'] != '' else 'n/a'
         soa_speedup = f"{row['soa_speedup']:.3f}x" if row['soa_speedup'] != '' else 'n/a'
+        precision_info = (f" precision_speedup={row['precision_speedup']:.3f}x "
+                          f"label_disagreements={row['prediction_disagreements']}"
+                          if row['precision_speedup'] != '' else '')
         print(f"{row['metric']:9} k={row['k']:2} N={row['count']:5} {row['mode']:10} "
               f"p={row['threads_requested']:2} {row['schedule']:10} "
               f"mean={row['mean_s']:.4f}s speedup={total_speedup} "
               f"thread_eff={row['efficiency_percent']:.1f}% SIMD={simd_speedup} "
-              f"block_speedup={block_speedup} soa_speedup={soa_speedup}")
+              f"block_speedup={block_speedup} soa_speedup={soa_speedup}{precision_info}")
 
 
 def main():
@@ -247,10 +274,14 @@ def main():
             configs.append(('sequential_simd_norms_heap_block_soa', metric, k, count, 1, 'none'))
             configs.extend(('openmp_simd_norms_heap_block_soa', metric, k, count, p, s)
                            for s in args.schedules for p in args.threads)
+        if args.precision:
+            configs.append(('sequential_simd_norms_heap_block_float', metric, k, count, 1, 'none'))
+            configs.extend(('openmp_simd_norms_heap_block_float', metric, k, count, p, s)
+                           for s in args.schedules for p in args.threads)
     if args.focused:
-        configs = [c for c in configs if ('_block' if args.soa else '_heap') in c[0]]
+        configs = [c for c in configs if ('_block' if args.soa or args.precision else '_heap') in c[0]]
     stamp = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S_%fZ')
-    folder = args.output.resolve() / f'{"soa" if args.soa else "blocking" if args.blocking else "heap" if args.heap else "norms" if args.norms else "simd" if args.simd else "scalar"}_{stamp}'
+    folder = args.output.resolve() / f'{"precision" if args.precision else "soa" if args.soa else "blocking" if args.blocking else "heap" if args.heap else "norms" if args.norms else "simd" if args.simd else "scalar"}_{stamp}'
     (folder / 'logs').mkdir(parents=True, exist_ok=False)
     print(f'Results: {folder}', flush=True)
     metadata = {'arguments': vars(args).copy(), 'timestamp_utc': stamp, 'status': 'incomplete',
@@ -272,11 +303,14 @@ def main():
                 'timing': 'Classifier reported time; fresh process per run; 4 decimal places',
                 'thread_counts': 'Requested thread counts; not measured inside parallel region'}
     if args.focused:
-        metadata['build_command'] = ['make', '-B'] + ([] if args.soa else ['simd-norms-heap', 'parallel-simd-norms-heap']) + [
+        metadata['build_command'] = ['make', '-B'] + ([] if args.soa or args.precision else ['simd-norms-heap', 'parallel-simd-norms-heap']) + [
                                      'simd-norms-heap-block', 'parallel-simd-norms-heap-block',
                                      f'QUERY_BLOCK={args.query_block}', f'TRAIN_BLOCK={args.train_block}']
     if args.soa:
         metadata['build_command'] += ['soa', 'parallel-soa']
+    if args.precision:
+        metadata['build_command'] += ['precision', 'parallel-precision']
+        metadata['speedup_definition'] += '; precision_speedup: matching blocked double / blocked float; prediction_disagreements: differing labels vs matching double; accuracy_delta_pp: float minus double accuracy in percentage points'
     metadata['speedup_definition'] += '; soa_speedup: matching blocked AoS / blocked SoA'
     metadata['speedup_definition'] += '; block_speedup: matching heap variant / blocked variant; absent reference = blank'
     def save_metadata():
@@ -296,7 +330,7 @@ def main():
                                      for name in sorted({BINARIES[c[0]] for c in configs})}
         save_metadata()
         rng = random.Random(args.seed)
-        rows, expected = [], {}
+        rows, expected, dataset_shapes = [], {}, {}
         index = 0
         total_runs = len(configs) * (args.warmups + args.repeats)
         with (folder / 'raw.csv').open('w', newline='', encoding='utf-8') as f:
@@ -316,8 +350,13 @@ def main():
                         f.flush()
                         rows.append(row)
                         key = config[1:4]
-                        signature = (row['correct'], row['training_samples'], row['dimensions'])
-                        if expected.setdefault(key, signature) != signature:
+                        shape = (row['training_samples'], row['dimensions'])
+                        if dataset_shapes.setdefault(key, shape) != shape:
+                            raise RuntimeError('Dataset shape mismatch')
+                        # Precision may change labels; require reproducibility within each precision family.
+                        family = config[0].endswith('_float') if args.precision else False
+                        signature = (row['correct'], *shape, row['predictions'])
+                        if expected.setdefault((*key, family), signature) != signature:
                             raise RuntimeError('Accuracy or dataset mismatch; inspect raw.csv and logs')
                         print(f"  {row['time_s']:.4f}s | {row['accuracy_percent']:.2f}%", flush=True)
         write_summary(folder, rows)

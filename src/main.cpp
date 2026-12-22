@@ -82,6 +82,10 @@ void printConfiguration(const Config& config, const Dataset& training) {
     std::cout << "Training layout: SoA\n";
 #endif
 
+#ifdef KNN_FLOAT_ACCUM
+    std::cout << "Distance accumulation: float\n";
+#endif
+
     std::cout << "Training samples: " << training.size() << '\n'
               << "Test samples: " << config.count << '\n'
               << "Dimensions: " << training.dimensions() << '\n'
@@ -89,7 +93,10 @@ void printConfiguration(const Config& config, const Dataset& training) {
               << "Metric: " << config.metricName << '\n';
 }
 
-RunResult classify(const Config& config, const Dataset& training, const Dataset& testing) {
+RunResult classify(const Config& config,
+                   const Dataset& training,
+                   const Dataset& testing,
+                   bool printPredictions) {
     const auto start = std::chrono::steady_clock::now();
 
 #ifdef KNN_PARALLEL
@@ -102,6 +109,14 @@ RunResult classify(const Config& config, const Dataset& training, const Dataset&
 
     const auto end = std::chrono::steady_clock::now();
     const double elapsed = std::chrono::duration<double>(end - start).count();
+
+    if (printPredictions) {
+        std::cout << "Predictions: ";
+        for (const auto label : predictions) {
+            std::cout << static_cast<char>('0' + label);
+        }
+        std::cout << '\n';
+    }
 
     // The classifier has already validated count <= testing.size().
     // Compare only the prefix of labels corresponding to the predictions, without copying.
@@ -121,8 +136,10 @@ void printResults(const RunResult& result) {
 
 int main(int argc, char* argv[]) {
     try {
-        if (argc != 4) {
-            std::cerr << "Usage: " << argv[0] << " <k> <euclidean|cosine> <count>\n";
+        const bool printPredictions = argc == 5 && std::string_view(argv[4]) == "--predictions";
+        if (argc != 4 && !printPredictions) {
+            std::cerr << "Usage: " << argv[0]
+                      << " <k> <euclidean|cosine> <count> [--predictions]\n";
             return 1;
         }
 
@@ -136,7 +153,7 @@ int main(int argc, char* argv[]) {
 
         printConfiguration(config, training);
         std::cout << "\nClassifying...\n";
-        printResults(classify(config, training, testing));
+        printResults(classify(config, training, testing, printPredictions));
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << '\n';
         return 1;

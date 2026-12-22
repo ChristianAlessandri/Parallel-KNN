@@ -11,7 +11,11 @@
 namespace {
 
 void expectNear(double actual, long double expected) {
+#ifdef KNN_FLOAT_ACCUM
+    const auto tolerance = 2e-5L * std::max(1.0L, std::abs(expected));
+#else
     const auto tolerance = 1e-10L * std::max(1.0L, std::abs(expected));
+#endif
     if (!std::isfinite(actual) || std::abs(actual - expected) > tolerance) {
         throw std::runtime_error("Distance differs from reference");
     }
@@ -56,6 +60,23 @@ void testDistances() {
             cosine);
 #endif
     }
+    // A valid 784-component integer distance that binary32 cannot represent exactly.
+    std::array<float, 784> high{};
+    std::array<float, 784> low{};
+    high.fill(255.0f);
+    high.back() = 0.0f;
+    constexpr long double exact = 783.0L * 255.0L * 255.0L;
+    const double measured = euclideanSquared(high.data(), low.data(), high.size());
+    expectNear(measured, exact);
+#ifdef KNN_FLOAT_ACCUM
+    if (measured == exact) {
+        throw std::runtime_error("Expected a binary32 rounding difference");
+    }
+#else
+    if (measured != exact) {
+        throw std::runtime_error("Expected exact binary64 integer distance");
+    }
+#endif
     const float zero[] = {0, 0};
     const float x[] = {1, 0};
     const float negative[] = {-1, 0};

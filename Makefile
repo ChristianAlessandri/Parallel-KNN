@@ -78,13 +78,18 @@ SOA_TARGET = $(BUILD_DIR)/knn_simd_norms_heap_block_soa
 PARALLEL_SOA_TARGET = $(BUILD_DIR)/knn_parallel_simd_norms_heap_block_soa
 SOA_TEST = $(BUILD_DIR)/test_simd_norms_heap_block_soa
 
+FLOAT_TARGET = $(BUILD_DIR)/knn_simd_norms_heap_block_float
+PARALLEL_FLOAT_TARGET = $(BUILD_DIR)/knn_parallel_simd_norms_heap_block_float
+FLOAT_TEST = $(BUILD_DIR)/test_simd_norms_heap_block_float
+
 BINARIES = $(OPENMP_TEST) $(DATASET_TEST) $(DISTANCE_TEST) \
            $(KNN_TEST) $(PARALLEL_TEST) $(METRICS_TEST) $(KNN_TARGET) $(PARALLEL_TARGET) \
            $(SIMD_TARGET) $(PARALLEL_SIMD_TARGET) $(SIMD_REFERENCE_TEST) $(SIMD_TEST) \
            $(NORMS_TARGET) $(PARALLEL_NORMS_TARGET) $(NORMS_TEST) \
            $(HEAP_TARGET) $(PARALLEL_HEAP_TARGET) $(HEAP_TEST) \
            $(BLOCK_TARGET) $(PARALLEL_BLOCK_TARGET) $(BLOCK_TEST) \
-           $(SOA_TARGET) $(PARALLEL_SOA_TARGET) $(SOA_TEST)
+           $(SOA_TARGET) $(PARALLEL_SOA_TARGET) $(SOA_TEST) \
+           $(FLOAT_TARGET) $(PARALLEL_FLOAT_TARGET) $(FLOAT_TEST)
 
 # Public build targets
 all: $(OPENMP_TEST) sequential parallel simd parallel-simd
@@ -149,6 +154,14 @@ $(PARALLEL_SOA_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_
 $(SOA_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS) -DKNN_SOA
 $(SOA_TARGET) $(PARALLEL_SOA_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
 $(SOA_TEST): $(TEST_DIR)/test_simd.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
+
+# Experimental float accumulation, using blocked AoS only.
+FLOAT_FLAGS = -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS) -DKNN_FLOAT_ACCUM
+$(FLOAT_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) $(FLOAT_FLAGS)
+$(PARALLEL_FLOAT_TARGET): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_PARALLEL $(FLOAT_FLAGS)
+$(FLOAT_TEST): private BUILD_FLAGS = $(SCALARFLAGS) $(OMPFLAGS) $(SIMD_ARCH_FLAGS) $(FLOAT_FLAGS)
+$(FLOAT_TARGET) $(PARALLEL_FLOAT_TARGET): $(APP_SOURCES) $(KNN_HEADERS) $(METRICS_HDR)
+$(FLOAT_TEST): $(TEST_DIR)/test_simd.cpp $(DATASET_SRC) $(KNN_SOURCES) $(KNN_HEADERS)
 
 # Shared compilation and linking recipe
 $(BINARIES): Makefile | $(BUILD_DIR)
@@ -225,7 +238,7 @@ simd-report: | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -fopt-info-vec-optimized -S $(DISTANCE_SRC) -o $(BUILD_DIR)/distance_simd.s 2> $(BUILD_DIR)/simd_vectorization.txt
 	cat $(BUILD_DIR)/simd_vectorization.txt
 
-test: run-soa-tests run-block-tests run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests run-norms-tests run-heap-tests
+test: run-precision-tests run-soa-tests run-block-tests run run-dataset run-distance run-knn-tests run-parallel-tests run-metrics-tests run-simd-tests run-norms-tests run-heap-tests
 
 # Dataset and formatting tools
 download:
@@ -283,6 +296,9 @@ help:
 	    '  make soa parallel-soa      Build global SoA classifiers' \
 	    '  make run-soa-tests         Compare AoS and SoA predictions' \
 	    '  make soa-report            Inspect candidate-wise SIMD' \
+	    '  make precision parallel-precision  Build experimental float variants' \
+	    '  make run-precision-tests   Check float distances and prediction consistency' \
+	    '  make precision-report      Inspect float SIMD kernels' \
 	    'Tools:' \
 	    '  make download              Download MNIST' \
 	    '  make format                Format C++ files' \
@@ -331,3 +347,20 @@ soa-report: | $(BUILD_DIR)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) -DKNN_SIMD -DKNN_PRECOMPUTE_NORMS -DKNN_REUSE_HEAP $(BLOCK_FLAGS) -DKNN_SOA -fopt-info-vec-optimized -S $(SRC_DIR)/knn.cpp -o $(BUILD_DIR)/knn_soa.s 2> $(BUILD_DIR)/soa_vectorization.txt
 	cat $(BUILD_DIR)/soa_vectorization.txt
 .PHONY: soa parallel-soa run-soa run-parallel-soa run-soa-tests soa-report
+
+# Experimental precision variants (not replacements for the exact double baseline).
+precision: $(FLOAT_TARGET)
+parallel-precision: $(PARALLEL_FLOAT_TARGET)
+run-precision: $(FLOAT_TARGET)
+	./$(FLOAT_TARGET) $(KNN_ARGS)
+run-parallel-precision: $(PARALLEL_FLOAT_TARGET)
+	$(OMP_ENV) ./$(PARALLEL_FLOAT_TARGET) $(KNN_ARGS)
+run-precision-tests: $(BLOCK_TEST) $(FLOAT_TEST)
+	$(OMP_ENV) ./$(BLOCK_TEST) > $(BUILD_DIR)/precision_double_predictions.txt
+	$(OMP_ENV) ./$(FLOAT_TEST) > $(BUILD_DIR)/precision_float_predictions.txt
+	@diff -u $(BUILD_DIR)/precision_double_predictions.txt $(BUILD_DIR)/precision_float_predictions.txt; status=$$?; if [ $$status -gt 1 ]; then exit $$status; elif [ $$status -eq 1 ]; then echo "Float/double labels differ: inspect output (experimental)"; else echo "Float/double test labels match"; fi
+	@echo "Precision numerical and within-variant prediction tests passed."
+precision-report: | $(BUILD_DIR)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(SCALARFLAGS) $(SIMDFLAGS) $(SIMD_ARCH_FLAGS) $(FLOAT_FLAGS) -fopt-info-vec-optimized -S $(DISTANCE_SRC) -o $(BUILD_DIR)/distance_float.s 2> $(BUILD_DIR)/float_vectorization.txt
+	cat $(BUILD_DIR)/float_vectorization.txt
+.PHONY: precision parallel-precision run-precision run-parallel-precision run-precision-tests precision-report
